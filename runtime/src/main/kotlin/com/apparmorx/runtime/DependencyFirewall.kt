@@ -1,5 +1,6 @@
 package com.apparmorx.runtime
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
@@ -134,6 +135,7 @@ object DependencyFirewall {
      * Intercepted call site for [android.telephony.TelephonyManager.getImei].
      * Neutralizes hardware IMEI scraping.
      */
+    @SuppressLint("HardwareIds")
     @JvmStatic
     @Suppress("DEPRECATION", "MissingPermission")
     fun getImei(telephonyManager: android.telephony.TelephonyManager?): String? {
@@ -142,12 +144,42 @@ object DependencyFirewall {
         val enabled = isIdentifierProtectionEnabled || (snapshot?.enforcement?.firewallIdentifiers == true)
         if (enabled) {
             safeLog("DependencyFirewall: neutralized TelephonyManager.getImei access")
-            return null
         }
-        return try {
-            telephonyManager.imei
-        } catch (_: SecurityException) {
-            null
+        return resolveImeiForSdk(
+            sdkInt = android.os.Build.VERSION.SDK_INT,
+            firewallEnabled = enabled,
+            readLegacyDeviceId = {
+                try {
+                    telephonyManager.deviceId
+                } catch (_: SecurityException) {
+                    null
+                }
+            },
+            readModernImei = {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    try {
+                        telephonyManager.imei
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                } else {
+                    null
+                }
+            },
+        )
+    }
+
+    internal fun resolveImeiForSdk(
+        sdkInt: Int,
+        firewallEnabled: Boolean,
+        readLegacyDeviceId: () -> String?,
+        readModernImei: () -> String?,
+    ): String? {
+        if (firewallEnabled) return null
+        return if (sdkInt >= android.os.Build.VERSION_CODES.O) {
+            readModernImei()
+        } else {
+            readLegacyDeviceId()
         }
     }
 

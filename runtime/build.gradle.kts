@@ -3,8 +3,8 @@ android {
     namespace = "com.apparmorx.runtime"
     compileSdk = 34
     ndkVersion = "29.0.14206865"
-    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
-    defaultConfig { minSdk = 29; ndk { abiFilters += listOf("arm64-v8a", "x86_64") }; consumerProguardFiles("consumer-rules.pro") }
+    externalNativeBuild { cmake { path = file("../core/rasp/src/androidNativeCpp/CMakeLists.txt"); version = "3.22.1" } }
+    defaultConfig { minSdk = 24; ndk { abiFilters += listOf("arm64-v8a", "x86_64") }; consumerProguardFiles("consumer-rules.pro") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     testOptions { unitTests { isReturnDefaultValues = true } }
     publishing { singleVariant("release") { withSourcesJar() } }
@@ -27,6 +27,14 @@ afterEvaluate {
                             organizationUrl.set("https://apparmorx.com")
                         }
                     }
+                }
+            }
+        }
+        providers.gradleProperty("apparmorx.candidateRepository").orNull?.let { candidatePath ->
+            repositories {
+                maven {
+                    name = "candidate"
+                    url = uri(file(candidatePath))
                 }
             }
         }

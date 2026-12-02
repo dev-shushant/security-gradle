@@ -8,6 +8,6 @@ Rules for every post, because a security product lives or dies on credibility:
 2. State what was tested (see the compatibility table) and what was not.
 3. Show the demo app, not claims. Capture with `-Psample.screenshots=true`.
 4. Credit nobody you did not work with; name no other vendors or products.
-5. Say plainly it is a v0.1 pre-release and ask for bypass reports (SECURITY.md).
+5. Say plainly whether you are pointing at pre-release `0.1.x` or the local `feat/v2-multiplatform` preview and ask for bypass reports (SECURITY.md).
 
-Files: [linkedin.md](linkedin.md) · [medium-article.md](medium-article.md) · [slack.md](slack.md)
+Files: [linkedin.md](linkedin.md) · [medium-article.md](medium-article.md) · [medium-article-detailed.md](medium-article-detailed.md) · [medium-article-v2.md](medium-article-v2.md) · [slack.md](slack.md)

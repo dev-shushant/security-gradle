@@ -2,19 +2,20 @@
   <img src="docs/brand/out/social-card.png" alt="AppArmorX: Run the attack. See what leaked." width="100%">
 </p>
 
-<h3 align="center">In-app security for Android, delivered as a single Gradle plugin.<br>Free. Inspectable. Zero integration code.</h3>
+<h3 align="center">Mobile security with zero or 1-line host integration.<br>Zero-code Android Gradle plugin · 1-line Multiplatform SDK (KMP, iOS, Flutter, React Native) · Open JVM verifier.</h3>
 
 <p align="center">
   <a href="https://plugins.gradle.org/plugin/com.apparmorx.security"><img alt="Gradle Plugin Portal" src="https://img.shields.io/gradle-plugin-portal/v/com.apparmorx.security?label=Gradle%20Plugin%20Portal&color=1f6feb"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3fb950"></a>
   <a href=".github/workflows/ci.yml"><img alt="CI" src="https://github.com/dev-shushant/security-gradle/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Android minSdk 29" src="https://img.shields.io/badge/minSdk-29-3ddc84">
-  <img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release%200.1.1-d29922">
+  <img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release%200.1.1%20%2B%20v2%20branch-d29922">
 </p>
 
 <p align="center">
   <a href="https://plugins.gradle.org/plugin/com.apparmorx.security">Plugin Portal</a> ·
-  <a href="QUICKSTART.md">Quickstart</a> ·
+  <a href="QUICKSTART.md">Quickstart (Gradle)</a> ·
+  <a href="docs/MULTIPLATFORM-GUIDE.md">Multiplatform v2 Guide</a> ·
   <a href="docs/USER-GUIDE.md">User guide</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/VALIDATION.md">Validation</a> ·
@@ -23,11 +24,12 @@
 
 ---
 
-> **0.1.1 patch:** adds supported external dependency JAR/AAR call rewriting and hardens unavailable/malformed evidence handling.
-> Version 0.1.0 covered project bytecode only. See [qualification evidence](docs/RELEASE-QUALIFICATION-0.1.1.md).
-> AppArmorX remains pre-1.0; supported coverage and recorded limits still apply.
+> **v1 (`0.1.1` live on Gradle Plugin Portal):** Zero-code Android Gradle plugin adding compile-time ASM guards, external dependency JAR/AAR firewall rewriting, and 28-probe runtime protection. See [qualification evidence](docs/RELEASE-QUALIFICATION-0.1.1.md).
+> **v2 (`feat/v2-multiplatform` local/source preview):** Extends AppArmorX into a reusable KMP core, 1-line SDKs (`:sdk`, SwiftPM/`XCFramework`, Flutter, React Native), 47-day Ed25519 SPKI rotation, StrongBox/Secure Enclave vault, and open `:verifier:jvm` backend attestation — kept strictly internal inside each SDK. Supported coverage and recorded limits still apply.
 
-## One plugin. No security code.
+## Minimal or zero integration — you pick the entry point
+
+### Option A — Android Gradle plugin (`0.1.1`, 0 lines of app code)
 
 ```kotlin
 plugins {
@@ -36,10 +38,35 @@ plugins {
 }
 ```
 
-That is the whole integration. Published on the
-[Gradle Plugin Portal](https://plugins.gradle.org/plugin/com.apparmorx.security) as `com.apparmorx.security`. At build time AppArmorX rewrites your app's bytecode, bundles a native
-detection engine, injects guards into your Activities, Services, Receivers and Application class, and audits the
-packaged output. Your source tree is never touched.
+Published on the [Gradle Plugin Portal](https://plugins.gradle.org/plugin/com.apparmorx.security) as `com.apparmorx.security`. At build time AppArmorX rewrites bytecode across Activities, Services, Receivers, Application, and external SDK dependencies, bundles a native detection engine, derives your signer pin from `signingConfig`, and audits the packaged APK. Your source tree is never touched.
+
+### Option B — Multiplatform Zero-Trust SDK (`feat/v2-multiplatform`, 1 line in host app)
+
+For apps targeting **Compose Multiplatform / KMP**, **Native iOS (SwiftPM / `AppArmorXCore.xcframework`)**, **Flutter**, or **React Native**, or requiring **server-verified Play Integrity / Key Attestation / App Attest**, **47-day Ed25519 SPKI pinning**, and **Hardware Key Vault** (StrongBox / TEE / Secure Enclave + internal biometrics):
+
+```kotlin
+// KMP / Android (auto-reads bundled Gradle plugin policy.properties if present)
+AppArmorX.initAndroid(this) { playIntegrityCloudProjectNumber = 123456789012L }
+// Pre-configured Ktor client with SPKI pinning, mTLS, refresh & X-AppArmorX-* attestation:
+AppArmorX.httpClient.post("https://api.example.com/v1/transfer") { setBody(payloadJson) }
+```
+
+```swift
+// iOS SwiftPM (iOS 15+): 1-line setup + pinnedURLSession()
+AppArmorXSwiftClient.configure(ed25519PublicKey: "MCowBQY...", remoteManifestUrl: "https://cdn.example.com/pins.json")
+```
+
+```dart
+// Flutter: initializes native RASP/Attest/Vault, syncs pins & sets BoringSSL HttpOverrides.global
+await AppArmorXFlutter.initialize(remoteManifestUrl: 'https://cdn.example.com/pins.json', enableScreenShield: true);
+```
+
+```ts
+// React Native (TurboModule + Expo CNG): installs OkHttp/URLProtocol pinning & auto-attests matching fetch() URLs
+await AppArmorX.initialize({ attestedUrlPrefixes: ['https://api.example.com/v1/'], enableScreenShield: true });
+```
+
+See [docs/MULTIPLATFORM-GUIDE.md](docs/MULTIPLATFORM-GUIDE.md) and [`verifier/jvm`](verifier/jvm) for backend verification (`AppArmorXHttpVerifier`).
 
 ## See it work
 
@@ -159,9 +186,13 @@ when (SecurityGuard.lastObservedState()) {
 
 ## Verified, not assumed
 
-- **Physical device:** Pixel 7 Pro (Android 17), `connectedDebugAndroidTest` **21/21 passing**; the same 21 pass on an API 35 arm64 emulator.
-- **Repackaging attack reproduced:** re-signed a tampered release with a different keystore; detection flipped `CLEAR` to `DETECTED` on the live app.
-- **Real Frida/root attack, not simulated:** the firewall blocked 4/4 attacks from the app's own code; the opt-in `killOnConfirmedHooking` + `HookWatchdog` prevented a live MITM when Frida attached to a running process, and does **not** stop spawn-time injection. Both outcomes are documented together.
+- **Physical device (v1):** Pixel 7 Pro (Android 17), `connectedDebugAndroidTest` **21/21 passing**; the same 21 pass on an API 35 arm64 emulator and both API 37 clean & vulnerable headless AVDs (`AppArmorX_Clean_37`, `AppArmorX_Vuln_37`).
+- **Repackaging & tampering reproduced:** re-signed a tampered APK with a different keystore; `signing-certificate` flipped `CLEAR` -> `DETECTED` live on both v1 (`sample`) and a v2 minified Release APK (`AppArmorX.initAndroid`).
+- **Clean-vs-Vulnerable headless simulator matrix (Android + iOS):** [`verify-simulators-headless.py`](scripts/verify-simulators-headless.py) verified clean vs compromised states locally:
+  - **Android (API 37 `user` vs `userdebug` `adb root` + `setenforce 0`):** `native-selinux` flipped `UNAVAILABLE` -> `DETECTED`, `native-frida-port` flipped `UNAVAILABLE` -> `CLEAR`, `/system/xbin/su` DAC `EACCES` stayed `UNAVAILABLE` (never coerced to `CLEAR`), `HARDWARE_PREFERRED` vault rejected emulator software keys while `SOFTWARE_ALLOWED` round-tripped ECDSA/AES-256-GCM, and `KeyAttestation` succeeded.
+  - **iOS (`iPhone 18 Pro` clean vs `iPhone 18 Pro Max` launched with `DYLD_INSERT_LIBRARIES=libFridaGadgetTest.dylib` + mismatched bundle ID):** `ios-dyld-injection` and `ios-bundle-id` flipped `CLEAR` -> `DETECTED` (`RESTRICTED`), `AppArmorXTests` passed via `xcodebuild test`, and hardware-only checks (`ios-jailbreak-fs`, `ios-macho-cryptid`, `ios-signature`, `AppAttest`) stayed `UNAVAILABLE`.
+- **Wrapper SDKs & local artifact matrix:** [`verify-v2-local.py`](scripts/verify-v2-local.py) verified all 60 local Maven candidate artifacts + external clean-room Gradle consumer (`:backend:test` + R8 `:android-app:assembleRelease` + config-cache), React Native `@apparmorx/react-native` (`npm test` + `npm pack`), CocoaPods lint (`ruby -c`), SwiftPM `AppArmorXCore.xcframework`, and Flutter `3.50.1` / Dart `3.14.0` (`wrappers/flutter` BoringSSL SPKI TLS + MethodChannel tests & `samples/flutter-app`).
+- **Real Frida/root attack (v1), not simulated:** the firewall blocked 4/4 attacks from the app's own code; the opt-in `killOnConfirmedHooking` + `HookWatchdog` prevented a live MITM when Frida attached to a running process, and does **not** stop spawn-time injection. Both outcomes are documented together.
 - **CI:** unit tests, plugin validation, lint, publish-to-Maven-Local and a minified R8 sample release build on every push.
 
 Full log with commands and evidence: [Verification](docs/VERIFICATION.md) · [Validation](docs/VALIDATION.md) · [Status](docs/STATUS.md).
@@ -172,8 +203,8 @@ Security claims should be falsifiable.
 
 - **Nothing here is unbypassable.** An attacker with kernel or hypervisor control can patch any client-side protection. AppArmorX raises attacker cost and gives you evidence; it does not make a compromised device trustworthy.
 - **Client-side checks complement server-side authorisation; they never replace it.**
-- **Tested on one physical device family so far**, with no independent penetration test yet.
-- **Application modules only.** Flutter, React Native and Unity hosts are untested.
+- **Tested on one physical Android device family so far**, plus headless Android emulators & iOS simulators; physical iOS code-signed hardware (`AppAttest` / Secure Enclave / FairPlay `cryptid` / provisioning profile) and an independent penetration test remain untested locally.
+- **Unity hosts remain unimplemented and untested.** Native wrappers for Flutter and React Native protect platform channels, pinning/TLS, and native RASP layers; they do not obfuscate Dart AOT code or JS/Hermes bundles.
 
 The complete list, including what spawn-time injection can still do: **[docs/HONEST-LIMITS.md](docs/HONEST-LIMITS.md)**.
 
@@ -182,8 +213,13 @@ The complete list, including what spawn-time injection can still do: **[docs/HON
 | Module | Role |
 |---|---|
 | [`plugin/`](plugin) | Gradle plugin: policy verification, ASM visitors, manifest audit, SARIF, coverage verification |
-| [`runtime/`](runtime) | Android library: initializer, scanner, firewall, enforcement, telemetry, attestation, native C++ engine |
-| [`policy/`](policy) | Pure-JVM signed-policy format and Ed25519 verification |
+| [`runtime/`](runtime) | Android library (`minSdk 24+`): initializer, scanner, firewall, enforcement, telemetry |
+| [`policy/`](policy) | Pure-JVM signed-policy verification wrapper for Gradle tooling |
+| [`core/`](core) | KMP Core (`model`, `policy`, `telemetry`, `pinning`, `pinning-ktor`, `vault`, `rasp-jni`, `rasp`, `attest`, `attest-ktor`) |
+| [`sdk/`](sdk) · [`sdk-testing/`](sdk-testing) | Unified multiplatform `AppArmorX` entry facade and deterministic test harness |
+| [`verifier/jvm/`](verifier/jvm) | Open-source JVM server verification SDK (Play Integrity, Android Key Attestation, Apple App Attest, HMAC telemetry) |
+| [`apple/export/`](apple/export) | SwiftPM package and `AppArmorXCore.xcframework` with `URLSessionDelegate` pinning helper |
+| [`wrappers/`](wrappers) | Flutter (`apparmorx_flutter` Pigeon + Dart BoringSSL SPKI pinning) and React Native (`@apparmorx/react-native` TurboModule + Expo CNG) |
 | [`sample/`](sample) | Demo app consuming the plugin, with on-device and adversarial tests |
 
 ## Documentation

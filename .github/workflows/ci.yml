@@ -59,11 +59,11 @@ jobs:
 
       - name: Native probe regression tests
         run: |
-          c++ -std=c++17 -Wall -Wextra -Werror runtime/src/main/cpp/probe_test.cpp -o "$RUNNER_TEMP/apparmorx-native-tests"
+          c++ -std=c++17 -Wall -Wextra -Werror core/rasp/src/androidNativeCpp/probe_test.cpp -o "$RUNNER_TEMP/apparmorx-native-tests"
           "$RUNNER_TEMP/apparmorx-native-tests"
 
-      - name: Unit tests, plugin validation, lint, publish to Maven Local
-        run: ./gradlew check validatePlugins lintRelease publishToMavenLocal -PreleaseVersion=0.1.1 --configuration-cache --stacktrace
+      - name: Unit tests, plugin validation, lint, publish to Maven Local (Linux-compatible targets)
+        run: ./gradlew check validatePlugins lintRelease :policy:publishToMavenLocal :plugin:publishToMavenLocal :runtime:publishToMavenLocal :verifier:jvm:publishToMavenLocal -PreleaseVersion=0.1.1 --configuration-cache --stacktrace
 
       # The sample consumes the plugin through includeBuild("..") and has no wrapper of its own.
       - name: Sample release build (R8) + protection report
@@ -211,3 +211,69 @@ jobs:
           path: |
             ${{ runner.temp }}/public-consumer/build-*.log
             ${{ runner.temp }}/public-consumer/build/reports/apparmorx/
+
+  apple-kmp-macos:
+    name: KMP iOS tests, XCFramework & SwiftPM
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: jetbrains
+          java-version: '25'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Set up Android SDK & Gradle properties
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;${PLATFORM}" "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}" > /dev/null
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod +x gradlew
+      - name: Run iOS Simulator tests, iosArm64 cross-compile, and build Release XCFramework
+        run: |
+          ./gradlew \
+            :core:model:iosSimulatorArm64Test \
+            :core:policy:iosSimulatorArm64Test \
+            :core:telemetry:iosSimulatorArm64Test \
+            :core:pinning:iosSimulatorArm64Test \
+            :core:pinning-ktor:iosSimulatorArm64Test \
+            :core:vault:iosSimulatorArm64Test \
+            :core:rasp:iosSimulatorArm64Test \
+            :core:attest:iosSimulatorArm64Test \
+            :core:attest-ktor:iosSimulatorArm64Test \
+            :sdk:iosSimulatorArm64Test \
+            :sdk-testing:iosSimulatorArm64Test \
+            :apple:export:assembleAppArmorXCoreReleaseXCFramework \
+            --configuration-cache --stacktrace
+      - name: Run SwiftPM iOS Simulator tests
+        working-directory: apple/export
+        run: |
+          SIM_DEST="$(xcrun simctl list devices available 'iPhone' | grep -Eo 'iPhone [^()]+' | head -n 1 | xargs)"
+          xcodebuild test -scheme AppArmorX -destination "platform=iOS Simulator,name=${SIM_DEST}"
+
+      - name: Verify full v2 local lockstep packaging & clean-room consumer (Maven + Android/JVM + XCFramework zip + SwiftPM + RN + podspecs)
+        run: python3 scripts/verify-v2-local.py --work-dir "$RUNNER_TEMP/v2-local-verify"
+
+  react-native-wrapper:
+    name: React Native wrapper verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run wrapper Node tests and verify npm pack tarball
+        working-directory: wrappers/react-native
+        run: |
+          npm test
+          mkdir -p "$RUNNER_TEMP/npm-pack"
+          npm pack --pack-destination "$RUNNER_TEMP/npm-pack"

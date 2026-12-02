@@ -1,13 +1,13 @@
 # AppArmorX Architecture and Threat Model
 
 **Author & Maintainer:** Shushant Tiwari  
-**Group:** `com.apparmorx` · **Plugin:** `com.apparmorx.security` · **Release:** `v0.1.0`  
+**Group:** `com.apparmorx` · **Plugin:** `com.apparmorx.security` (`v0.1.1`) · **Multiplatform SDK:** `feat/v2-multiplatform`
 
 ---
 
 ## 1. System Architecture & Multi-Tier Defense
 
-AppArmorX is a zero-integration mobile application security platform operating at the intersection of compile-time bytecode rewriting, native kernel syscall interposition, and autonomous runtime self-defense.
+AppArmorX combines a **zero-integration Android Gradle plugin** (`com.apparmorx.security` operating via compile-time bytecode rewriting, native kernel syscall interposition, and autonomous runtime self-defense) with a **1-line Multiplatform Zero-Trust SDK** (Section 5) serving KMP/Compose, iOS SwiftPM, Flutter, React Native, and `:verifier:jvm`.
 
 ```
 +---------------------------------------------------------------------------------------------------------+
@@ -104,5 +104,19 @@ Every change in AppArmorX must satisfy the following verification gates:
 1. **Plugin Validation**: `./gradlew validatePlugins` must pass without warnings.
 2. **Configuration Cache**: Build tasks must succeed with `--configuration-cache`.
 3. **Android Lint**: `./gradlew lintRelease` must produce zero errors.
-4. **Unit Test Suite**: all tests pass across `:policy`, `:plugin`, and `:runtime`.
+4. **Unit Test Suite**: all tests pass across `:policy`, `:plugin`, `:runtime`, `:core:*`, `:verifier:jvm`, `:sdk`, and `:sdk-testing`.
 5. **Physical Device Validation**: Connected instrumentation tests on physical hardware (e.g., Pixel 7 Pro on Android 17) must execute and pass completely.
+
+---
+
+## 5. Multiplatform Architecture (AppArmorX v2)
+
+AppArmorX v2 separates concerns into reusable Kotlin Multiplatform (KMP) libraries (`androidTarget` `minSdk 24+`, `iosArm64`, `iosSimulatorArm64`, `jvm`) consumed across KMP/Compose, Native Android (`:plugin` + `:runtime`), Native iOS (`:apple:export` SwiftPM + `AppArmorXCore.xcframework`), Flutter (`wrappers/flutter`), and React Native (`wrappers/react-native`):
+
+- **`:core:model` & `:core:policy`**: Pure Kotlin `Status`/`ProtectionState` decisions (`decideProtection`, `shouldKillOnConfirmedHooking`), NIST SHA-256/512, RFC 8032 Ed25519 signature verifier, `SignedPolicy`, and 47-day dynamic `PinManifest` (requiring `>= 2` SPKI pins, monotonic sequence floor, TTL bounds, and signed `emergencyBypassAllPins`).
+- **`:core:telemetry`**: Pure Kotlin RFC 2104 `HmacSha256`, bounded `OfflineEventQueue`, atomic file persistence (`noBackupFilesDir` on Android, `NSApplicationSupportDirectory` excluded from backup on iOS), and circuit-breaker `TelemetryDispatcher`.
+- **`:core:pinning` & `:core:pinning-ktor`**: Cross-platform SPKI SHA-256 leaf/chain validation via `AppArmorXPinningTrustManager` (`OkHttp`/JVM) and `DarwinPinningEvaluator` (`SecTrustCopyCertificateChain` / `NSURLSession`), wired cleanly into Ktor 3.x engines.
+- **`:core:vault`**: `HardwareKeyVault` backed by StrongBox/TEE (`BiometricPrompt.CryptoObject`) on Android and Secure Enclave (`SecKeyCreateRandomKey` / `kSecAccessControlBiometryCurrentSet`) on iOS.
+- **`:core:rasp` & `:core:rasp-jni`**: Modular `PostureDetector` SPI pairing Android's C++ direct-syscall engine (`svc #0` / `syscall`) with Apple's Darwin C/cinterop core (`svc #0x80` `SYS_lstat64`, `sysctl P_TRACED`, `task_get_exception_ports`, `_dyld_image_count`, `LC_ENCRYPTION_INFO_64`).
+- **`:core:attest` & `:core:attest-ktor` & `:verifier:jvm`**: Canonical request binding (`METHOD\nPATH_WITH_QUERY\nEPOCH_SECONDS\nNONCE\nSHA256_BODY_HEX` -> Base64URL SHA-256) for Play Integrity Standard API, Android Key Attestation (OID `1.3.6.1.4.1.11129.2.1.17`), and Apple `DCAppAttestService` (`X-AppArmorX-*` headers), with an open-source JVM server verification library.
+- **`:sdk` & `:sdk-testing` & `:apple:export`**: Unified `AppArmorX` entry point, deterministic test harness (`AppArmorXTestHarness`), and SwiftPM `Package.swift` + `AppArmorXCore.xcframework`.

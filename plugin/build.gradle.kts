@@ -5,7 +5,7 @@ kotlin {
     // The signed-policy verifier is compiled INTO the plugin instead of depending on a separate
     // com.apparmorx:policy artifact: the Plugin Portal only serves plugins, so a second published
     // module would be an unresolvable dependency for every consumer.
-    sourceSets.main { kotlin.srcDir("../policy/src/main/kotlin") }
+    sourceSets.main { kotlin.srcDir("../core/policy/src/commonMain/kotlin") }
 }
 dependencies {
     implementation(libs.asm)

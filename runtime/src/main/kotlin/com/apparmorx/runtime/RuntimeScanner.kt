@@ -141,15 +141,51 @@ internal object RuntimeScanner {
         return SecuritySnapshot(System.currentTimeMillis(), sequence, Collections.unmodifiableList(evidence.toList()), enforcement)
     }
 
-    @Suppress("DEPRECATION")
-    private fun checkSigners(context: Context, trusted: Set<String>): Evidence = try {
-        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        // Use current signers, not any historical signer: an old cert must not bless an untrusted current signer.
-        val actual = info.signingInfo?.apkContentsSigners.orEmpty().map { signature ->
-            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+    internal fun checkSigners(context: Context, trusted: Set<String>): Evidence =
+        evaluateSignersForApi(
+            sdkInt = Build.VERSION.SDK_INT,
+            trusted = trusted,
+            readModernSigners = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val info = context.packageManager.getPackageInfo(
+                        context.packageName,
+                        PackageManager.GET_SIGNING_CERTIFICATES,
+                    )
+                    // Use current signers, not any historical signer: an old cert must not bless an untrusted current signer.
+                    info.signingInfo?.apkContentsSigners.orEmpty().map { it.toByteArray() }
+                } else {
+                    emptyList()
+                }
+            },
+            readLegacySigners = {
+                @Suppress("DEPRECATION")
+                val info = context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNATURES,
+                )
+                @Suppress("DEPRECATION")
+                info.signatures.orEmpty().mapNotNull { it?.toByteArray() }
+            },
+        )
+
+    internal fun evaluateSignersForApi(
+        sdkInt: Int,
+        trusted: Set<String>,
+        readModernSigners: () -> List<ByteArray>,
+        readLegacySigners: () -> List<ByteArray>,
+    ): Evidence = try {
+        val rawCerts = if (sdkInt >= Build.VERSION_CODES.P) {
+            readModernSigners()
+        } else {
+            readLegacySigners()
+        }
+        val actual = rawCerts.map { bytes ->
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         }.toSet()
         Evidence("signing-certificate", signerStatus(actual, trusted))
-    } catch (_: Exception) { Evidence("signing-certificate", Status.UNAVAILABLE) }
+    } catch (_: Exception) {
+        Evidence("signing-certificate", Status.UNAVAILABLE)
+    }
 
     private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
         val output = java.io.ByteArrayOutputStream()

@@ -156,10 +156,7 @@ when (SecurityGuard.lastObservedState()) {
 }
 ```
 
-`HardwareAttestation` is an optional Android Keystore building block. `PlayIntegrityAdapter` currently
-only checks client-library presence and hashes transaction data; it does **not** request or verify
-Play Integrity tokens. A complete client/server integration remains future work. Attestation evidence
-requires independent server verification; absence of Play never produces a fabricated verdict.
+`HardwareAttestation` inside the standalone `0.1.1` Gradle plugin `:runtime` module does not request Play Integrity tokens on its own; for full Play Integrity Standard API, Android Key Attestation, Apple App Attest, TLS SPKI pinning, Hardware Key Vault encryption, and KMP/iOS/Flutter/React Native SDK integration, use the AppArmorX v2 multiplatform stack (`:sdk`, `apple/export`, `:verifier:jvm`). See [Multiplatform Guide](docs/MULTIPLATFORM-GUIDE.md).
 
 ## 7. CI example: upload SARIF
 
@@ -206,9 +203,8 @@ The release build of `sample` uses a placeholder signer purely to exercise the p
 - Spawn-time injection (`frida -f`) runs before this library does and is not stopped by any in-process
   response. See [docs/VALIDATION.md](docs/VALIDATION.md) and [docs/STATUS.md](docs/STATUS.md).
 - Unavailable is not clean: a probe that cannot run reports `UNAVAILABLE`, never `CLEAR`.
-- Tested on one physical device family so far. No independent penetration test has been performed.
-- Flutter, React Native and Unity hosts are untested. Protecting the Android shell does not protect Dart or
-  JavaScript business logic.
+- Tested on one physical Android device family so far plus Android/iOS simulators; no independent penetration test or physical iOS code-signed device run has been performed yet.
+- Flutter (`wrappers/flutter`, Dart BoringSSL SPKI `HttpOverrides` + MethodChannel) and React Native (`@apparmorx/react-native` TypeScript/Node tests + `npm pack` + podspec syntax) are verified; Unity hosts and full Flutter/RN mobile app-store builds are untested, and protecting the native shell does not obfuscate Dart (`--obfuscate`) or JS/Hermes business logic.
 
 More: [README](README.md) · [User guide](docs/USER-GUIDE.md) · [Telemetry](docs/TELEMETRY.md) ·
 [Architecture](docs/ARCHITECTURE.md) · [Security policy](SECURITY.md)

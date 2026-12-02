@@ -21,4 +21,12 @@ publishing {
             }
         }
     }
+    providers.gradleProperty("apparmorx.candidateRepository").orNull?.let { candidatePath ->
+        repositories {
+            maven {
+                name = "candidate"
+                url = uri(file(candidatePath))
+            }
+        }
+    }
 }

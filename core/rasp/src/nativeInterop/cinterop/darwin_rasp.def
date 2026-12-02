@@ -1,0 +1,261 @@
+language = C
+package = com.apparmorx.rasp.nativeinterop
+---
+#include <TargetConditionals.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <mach/mach.h>
+#include <mach/task.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#define APPARMORX_STATUS_CLEAR 0
+#define APPARMORX_STATUS_DETECTED 1
+#define APPARMORX_STATUS_UNAVAILABLE 2
+
+#ifndef PT_DENY_ATTACH
+#define PT_DENY_ATTACH 31
+#endif
+
+static inline int apparmorx_is_simulator_env(void) {
+#if TARGET_OS_SIMULATOR
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+int apparmorx_ios_is_simulator(void) {
+    return apparmorx_is_simulator_env();
+}
+
+static int apparmorx_darwin_lstat_raw(const char* path, struct stat* st, int* out_errno) {
+#if defined(__arm64__) && !TARGET_OS_SIMULATOR
+    register long x16 __asm__("x16") = 340; /* SYS_lstat64 */
+    register long x0 __asm__("x0") = (long)path;
+    register long x1 __asm__("x1") = (long)st;
+    unsigned int is_err = 0;
+    __asm__ volatile(
+        "svc #0x80\n"
+        "cset %w0, cs\n"
+        : "=r"(is_err), "+r"(x0)
+        : "r"(x16), "r"(x1)
+        : "memory", "cc"
+    );
+    if (is_err) {
+        if (out_errno) *out_errno = (int)x0;
+        return -1;
+    }
+    if (out_errno) *out_errno = 0;
+    return (int)x0;
+#else
+    if (lstat(path, st) == 0) {
+        if (out_errno) *out_errno = 0;
+        return 0;
+    }
+    if (out_errno) *out_errno = errno;
+    return -1;
+#endif
+}
+
+int apparmorx_ios_lstat_direct(const char* path) {
+    if (path == NULL || path[0] == '\0') {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    struct stat st;
+    int err = 0;
+    if (apparmorx_darwin_lstat_raw(path, &st, &err) == 0) {
+        return APPARMORX_STATUS_DETECTED;
+    }
+    if (err == ENOENT || err == ENOTDIR) {
+        return APPARMORX_STATUS_CLEAR;
+    }
+    return APPARMORX_STATUS_UNAVAILABLE;
+}
+
+int apparmorx_ios_is_traced_sysctl(void) {
+    struct kinfo_proc info;
+    memset(&info, 0, sizeof(info));
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)getpid() };
+    size_t size = sizeof(info);
+    if (sysctl(mib, 4, &info, &size, NULL, 0) != 0) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    if ((info.kp_proc.p_flag & P_TRACED) != 0) {
+        return APPARMORX_STATUS_DETECTED;
+    }
+    return APPARMORX_STATUS_CLEAR;
+}
+
+int apparmorx_ios_has_foreign_exception_ports(void) {
+    exception_mask_t masks[EXC_TYPES_COUNT];
+    mach_msg_type_number_t count = EXC_TYPES_COUNT;
+    mach_port_t ports[EXC_TYPES_COUNT];
+    exception_behavior_t behaviors[EXC_TYPES_COUNT];
+    thread_state_flavor_t flavors[EXC_TYPES_COUNT];
+
+    kern_return_t kr = task_get_exception_ports(
+        mach_task_self(),
+        EXC_MASK_ALL,
+        masks,
+        &count,
+        ports,
+        behaviors,
+        flavors
+    );
+    if (kr != KERN_SUCCESS) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    for (mach_msg_type_number_t i = 0; i < count && i < EXC_TYPES_COUNT; ++i) {
+        if (MACH_PORT_VALID(ports[i])) {
+            return APPARMORX_STATUS_DETECTED;
+        }
+    }
+    return APPARMORX_STATUS_CLEAR;
+}
+
+int apparmorx_ios_dyld_image_count(void) {
+    return (int)_dyld_image_count();
+}
+
+static int apparmorx_match_marker_in_string(const char* haystack, const char* markers_nl) {
+    if (haystack == NULL || markers_nl == NULL) return 0;
+    const char* cursor = markers_nl;
+    while (*cursor != '\0') {
+        const char* sep = strchr(cursor, '\n');
+        size_t len = (sep != NULL) ? (size_t)(sep - cursor) : strlen(cursor);
+        if (len > 0 && len < 256) {
+            char token[256];
+            memcpy(token, cursor, len);
+            token[len] = '\0';
+            if (strcasestr(haystack, token) != NULL) {
+                return 1;
+            }
+        }
+        if (sep == NULL) break;
+        cursor = sep + 1;
+    }
+    return 0;
+}
+
+int apparmorx_ios_match_image_list(const char* image_names_nl, const char* markers_nl) {
+    if (image_names_nl == NULL || markers_nl == NULL) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    if (apparmorx_match_marker_in_string(image_names_nl, markers_nl)) {
+        return APPARMORX_STATUS_DETECTED;
+    }
+    return APPARMORX_STATUS_CLEAR;
+}
+
+int apparmorx_ios_scan_dyld(const char* markers_nl) {
+    if (markers_nl == NULL) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    uint32_t count = _dyld_image_count();
+    if (count == 0) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        const char* name = _dyld_get_image_name(i);
+        if (name != NULL && apparmorx_match_marker_in_string(name, markers_nl)) {
+            return APPARMORX_STATUS_DETECTED;
+        }
+    }
+    return APPARMORX_STATUS_CLEAR;
+}
+
+int apparmorx_ios_macho_cryptid(void) {
+    if (apparmorx_is_simulator_env()) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    const struct mach_header_64* header = (const struct mach_header_64*)_dyld_get_image_header(0);
+    if (header == NULL || header->magic != MH_MAGIC_64) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    const uint8_t* ptr = (const uint8_t*)(header + 1);
+    for (uint32_t i = 0; i < header->ncmds; ++i) {
+        const struct load_command* cmd = (const struct load_command*)ptr;
+        if (cmd->cmdsize < sizeof(struct load_command)) {
+            return APPARMORX_STATUS_UNAVAILABLE;
+        }
+        if (cmd->cmd == LC_ENCRYPTION_INFO_64 &&
+            cmd->cmdsize >= sizeof(struct encryption_info_command_64)) {
+            const struct encryption_info_command_64* enc =
+                (const struct encryption_info_command_64*)cmd;
+            return (enc->cryptid == 0) ? APPARMORX_STATUS_DETECTED : APPARMORX_STATUS_CLEAR;
+        }
+        ptr += cmd->cmdsize;
+    }
+    return APPARMORX_STATUS_UNAVAILABLE;
+}
+
+int apparmorx_ios_sandbox_write_probe(const char* probe_path) {
+    if (apparmorx_is_simulator_env() || probe_path == NULL || probe_path[0] == '\0') {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    int fd = open(probe_path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (fd >= 0) {
+        close(fd);
+        unlink(probe_path);
+        return APPARMORX_STATUS_DETECTED;
+    }
+    if (errno == EPERM || errno == EACCES || errno == EROFS) {
+        return APPARMORX_STATUS_CLEAR;
+    }
+    return APPARMORX_STATUS_UNAVAILABLE;
+}
+
+int apparmorx_ios_has_code_signature(void) {
+    if (apparmorx_is_simulator_env()) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    const struct mach_header_64* header = (const struct mach_header_64*)_dyld_get_image_header(0);
+    if (header == NULL || header->magic != MH_MAGIC_64) {
+        return APPARMORX_STATUS_UNAVAILABLE;
+    }
+    const uint8_t* ptr = (const uint8_t*)(header + 1);
+    for (uint32_t i = 0; i < header->ncmds; ++i) {
+        const struct load_command* cmd = (const struct load_command*)ptr;
+        if (cmd->cmdsize < sizeof(struct load_command)) {
+            return APPARMORX_STATUS_UNAVAILABLE;
+        }
+        if (cmd->cmd == LC_CODE_SIGNATURE &&
+            cmd->cmdsize >= sizeof(struct linkedit_data_command)) {
+            const struct linkedit_data_command* sig =
+                (const struct linkedit_data_command*)cmd;
+            return (sig->datasize > 0) ? APPARMORX_STATUS_CLEAR : APPARMORX_STATUS_DETECTED;
+        }
+        ptr += cmd->cmdsize;
+    }
+    return APPARMORX_STATUS_DETECTED;
+}
+
+int apparmorx_ios_pt_deny_attach(void) {
+#if defined(__arm64__) && !TARGET_OS_SIMULATOR
+    register long x16 __asm__("x16") = 26; /* SYS_ptrace */
+    register long x0 __asm__("x0") = PT_DENY_ATTACH;
+    register long x1 __asm__("x1") = 0;
+    register long x2 __asm__("x2") = 0;
+    register long x3 __asm__("x3") = 0;
+    unsigned int is_err = 0;
+    __asm__ volatile(
+        "svc #0x80\n"
+        "cset %w0, cs\n"
+        : "=r"(is_err), "+r"(x0)
+        : "r"(x16), "r"(x1), "r"(x2), "r"(x3)
+        : "memory", "cc"
+    );
+    return is_err ? 0 : 1;
+#else
+    return 0;
+#endif
+}

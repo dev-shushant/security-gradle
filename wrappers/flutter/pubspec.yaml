@@ -1,0 +1,28 @@
+name: apparmorx_flutter
+description: AppArmorX Zero-Trust Mobile Security SDK for Flutter (Pigeon + BoringSSL SPKI pinning + SwiftPM).
+version: 2.0.0
+homepage: https://github.com/dev-shushant/security-gradle
+repository: https://github.com/dev-shushant/security-gradle
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  pigeon: ^24.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.apparmorx.flutter
+        pluginClass: ApparmorxFlutterPlugin
+      ios:
+        pluginClass: ApparmorxFlutterPlugin

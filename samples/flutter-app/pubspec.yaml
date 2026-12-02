@@ -1,0 +1,15 @@
+name: apparmorx_minimal_flutter_sample
+description: Minimal host integration sample for AppArmorX v2 Flutter SDK.
+publish_to: none
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+dependencies:
+  flutter:
+    sdk: flutter
+  apparmorx_flutter:
+    path: ../../wrappers/flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

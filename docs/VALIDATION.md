@@ -2,13 +2,50 @@
 
 See [STATUS.md](STATUS.md) for the consolidated, current gap list — it supersedes any per-entry
 "known limitations" below that it explicitly contradicts (this file is a chronological log of what
-was verified when; STATUS.md is the single current source of truth). As of 13 October 2026: module
-checks, `validatePlugins`, native AAR (`arm64-v8a` + `x86_64`), lint, packaged-APK protection-coverage audit,
-multi-component bytecode enforcement gating (Activity, Application, Service, BroadcastReceiver),
-offline-resilient SIEM threat telemetry with HMAC-SHA256 request signing, ELF W^X program header & relocation integrity scanning,
-and all 21 connected instrumentation and adversarial pentest tests on a real Pixel 7 Pro (Android 17) pass.
+was verified when; STATUS.md is the single current source of truth). As of 2 December 2026:
+
+- **v1 Gradle plugin + Android runtime:** module checks, `validatePlugins`, native AAR (`arm64-v8a` +
+  `x86_64`), lint, packaged-APK protection-coverage audit, multi-component bytecode enforcement gating
+  (`Activity`, `Application`, `Service`, `BroadcastReceiver`), offline-resilient SIEM telemetry, ELF W^X
+  program header & relocation integrity scanning, and all 21 connected instrumentation tests on Pixel 7 Pro
+  (Android 17) pass; sample release R8 APK builds clean.
+- **v2 Multiplatform SDK (`feat/v2-multiplatform`):** KMP modules (`:core:model`, `:core:policy`,
+  `:core:telemetry`, `:core:pinning`, `:core:pinning-ktor`, `:core:vault`, `:core:rasp`, `:core:attest`,
+  `:core:attest-ktor`, `:sdk`, `:sdk-testing`) pass on JVM, Android host tests, and iOS Simulator
+  (`iosSimulatorArm64Test`), `:apple:export` produces `AppArmorXCore.xcframework` (+ zipped SwiftPM checksum)
+  and passes `xcodebuild test` (`AppArmorXTests` on iPhone Simulator), `:verifier:jvm` passes including
+  live `HttpServer` Play Integrity HTTP decode, OTLP verification, and file/JDBC stores,
+  `@apparmorx/react-native` passes `npm test` + `npm pack` tarball verification, both `AppArmorX.podspec`
+  and `AppArmorXReactNative.podspec` pass `ruby -c`, and `scripts/verify-v2-local.py` verifies all 60
+  local Maven candidate artifacts + an external clean-room Gradle consumer (`:backend:test` + minified R8
+  `:android-app:assembleRelease` + configuration-cache reuse), Flutter `3.50.1` / Dart `3.14.0`
+  (`wrappers/flutter` BoringSSL SPKI `HttpOverrides` + MethodChannel tests, plus `samples/flutter-app`
+  `flutter analyze` & widget tests), and the headless Clean-vs-Vulnerable dual-simulator suite
+  (`scripts/verify-simulators-headless.py` across Android API 37 `user`/`userdebug` AVDs and iOS 27.2
+  clean/DYLD-injected simulators) strictly locally with zero remote upload. Physical iOS device hardware
+  testing (`AppAttest` / Secure Enclave / FairPlay `cryptid` / `embedded.mobileprovision` — local Keychain has
+  0 code-signing identities) and full native store builds for Flutter/React Native hosts remain unexecuted in
+  this environment.
 
 # Validation status
+
+## 2 December 2026 — v2 local verification, Flutter 3.50.1 BoringSSL pinning, and Clean-vs-Vulnerable headless dual-simulator matrix
+
+Executed strictly locally with zero remote publishing (`--work-dir` isolated in `/tmp` and cleaned after verification):
+
+- **Flutter `3.50.1` / Dart `3.14.0` wrapper & sample (`wrappers/flutter`, `samples/flutter-app`):**
+  - `flutter analyze` passed cleanly on both packages.
+  - `flutter test -r expanded` on `wrappers/flutter`: **2/2 passed** (including real OpenSSL self-signed X.509 SPKI SHA-256 extraction + live `HttpServer.bindSecure` TLS handshake accepting the pinned SPKI hash and rejecting mismatched SPKI / untrusted CA under fail-closed `AppArmorXHttpOverrides`, plus MethodChannel & EventChannel bridging).
+  - `flutter test -r expanded` on `samples/flutter-app`: **1/1 widget test passed**.
+- **Clean-vs-Vulnerable headless dual-simulator verification (`scripts/verify-simulators-headless.py`):**
+  Booted one headless simulator/AVD at a time (`-no-window -no-audio -no-boot-anim -memory 1536`) and tested both v1 (`sample:connectedDebugAndroidTest`) and v2 Release consumers:
+  - **iOS Clean (`iPhone 18 Pro`, iOS 27.2):** `xcodebuild test -scheme AppArmorX` passed; bundled `AppArmorXSimProbe.app` reported `ios-bundle-id=CLEAR`, `ios-dyld-injection=CLEAR`, `ios-native-debugger=CLEAR`, `ios-screen-capture=CLEAR`, `vaultRoundTripOk=true`, `activePinsCount=1`, and honestly left physical-device checks (`ios-jailbreak-fs`, `ios-mach-exception-ports`, `ios-macho-cryptid`, `ios-sandbox-integrity`, `ios-signature`, `attestOutcome`) as `UNAVAILABLE` while flagging `ios-environment-simulator=DETECTED`.
+  - **iOS Vulnerable (`iPhone 18 Pro Max`, iOS 27.2 with `DYLD_INSERT_LIBRARIES=libFridaGadgetTest.dylib` + mismatched `expectedBundleId`):** `ios-dyld-injection` and `ios-bundle-id` both flipped `CLEAR` -> `DETECTED` (`state=RESTRICTED`), while hardware-only checks stayed `UNAVAILABLE`.
+  - **Android Clean (`AppArmorX_Clean_37`, `google_apis_playstore` `user`/`release-keys`, Enforcing SELinux, `adb root` refused):** `sample:connectedDebugAndroidTest` passed **21/21**; R8-minified v2 Release APK (`AppArmorX.initAndroid`) reported `signing-certificate=CLEAR`, `apk-integrity=CLEAR`, `debuggable-app=CLEAR`, `build-tags=CLEAR`, `hook-library=CLEAR`, `hook-classes=CLEAR`, `native-engine=CLEAR`, `native-hook-trampoline=CLEAR`, `native-memory-rwx=CLEAR`, `native-stealth-injection=CLEAR`, `native-relocation-integrity=CLEAR`, `pinMatch=true`, `pinRejectEnforced=true`, `hwRejectedOnEmulator=true` (`KeyProtectionLevel.HARDWARE_PREFERRED` rejects software Keymaster on emulators), `vaultOk=true` (`SOFTWARE_ALLOWED` ECDSA + AES-256-GCM round-trip), `attestResult=SUCCESS`, and kept restricted `/proc` & `/system/xbin/su` reads as `UNAVAILABLE` under SELinux Enforcing.
+  - **Android Vulnerable (`AppArmorX_Vuln_37`, `google_apis` `userdebug`, `/system/xbin/su` present, `adb root` UID 0 + `setenforce 0`):** `sample:connectedDebugAndroidTest` passed **21/21**; Owner-signed v2 Release APK flipped `native-selinux` `UNAVAILABLE` -> `DETECTED` (`state=RESTRICTED`) and unblocked `/proc/net/tcp` (`native-frida-port`: `UNAVAILABLE` -> `CLEAR`), while `/system/xbin/su` UNIX DAC `EACCES` kept `root-path` / `native-root-path` == `UNAVAILABLE` (never coerced to `CLEAR`). Re-installing a byte-tampered, `zipalign`ed, attacker-signed copy of the same APK flipped `signing-certificate` `CLEAR` -> `DETECTED`.
+
+Scope and honesty: iOS physical-device probes and App Attest remain untested locally (0 code-signing identities in Keychain); Android 37 `userdebug` without modifying `/system/xbin` permissions demonstrates how SELinux permissive unblocks `native-selinux`/`native-frida-port` while UNIX DAC `EACCES` keeps `root-path` as `UNAVAILABLE` (re-verify `/system/xbin/su` `DETECTED` on API 35 per Slice 15 below).
+
 
 ## 14 October 2026 — Slice 15: real repackaging + root attacks reproduced and detected on an emulator
 

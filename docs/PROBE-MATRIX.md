@@ -28,3 +28,13 @@ Every check AppArmorX runs, by engine. A probe that cannot run reports `UNAVAILA
 | `hook-classes` | Framework | Xposed/Substrate classes loadable |
 | `network-cleartext-permitted` | Framework | App permits unencrypted HTTP |
 | `environment-hardware` / `virtual-space` | Framework | Emulator fingerprints; cloning/virtual-space paths |
+| `ios-bundle-id` | Framework | `NSBundle.mainBundle.bundleIdentifier` against pinned bundle identifier (reports `UNAVAILABLE` if absent) |
+| `ios-signature` | Native + Framework | Mach-O `LC_CODE_SIGNATURE` load command check + `embedded.mobileprovision` `TeamIdentifier` validation (`UNAVAILABLE` on Simulator) |
+| `ios-native-debugger` | Native (Darwin) | `sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID)` `P_TRACED` debugger flag |
+| `ios-mach-exception-ports` | Native (Darwin) | `task_get_exception_ports` inspection (`UNAVAILABLE` on Simulator host) |
+| `ios-dyld-injection` | Native (Darwin) | `_dyld_image_count` / `_dyld_get_image_name` scan for `FridaGadget`, `frida-agent`, `MobileSubstrate`, `ElleKit`, `libhooker`, `SSLKillSwitch` |
+| `ios-jailbreak-fs` | Native (Darwin) | Direct ARM64 `svc #0x80` `SYS_lstat64` check preserving `EACCES`/`EPERM` as `UNAVAILABLE` (`UNAVAILABLE` on Simulator host) |
+| `ios-sandbox-integrity` | Native (Darwin) | Out-of-container `/private` write probe (`EPERM`/`EACCES`/`EROFS` = `CLEAR`; `UNAVAILABLE` on Simulator host) |
+| `ios-macho-cryptid` | Native (Darwin) | Main Mach-O binary `LC_ENCRYPTION_INFO_64` `cryptid` flag (`UNAVAILABLE` on Simulator or unencrypted dev binaries) |
+| `ios-environment-simulator` | Framework | Compile/runtime `TARGET_OS_SIMULATOR` environment indicator |
+| `ios-screen-capture` | Framework | `UIScreen.mainScreen.isCaptured` recording/mirroring state |

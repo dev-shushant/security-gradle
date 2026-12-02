@@ -13,3 +13,10 @@ local.properties
 firebase-debug.log
 /.idea/
 /.claude/
+/core/rasp-jni/.cxx/
+/apple/export/.build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+wrappers/flutter/pubspec.lock
+samples/flutter-app/pubspec.lock
