@@ -28,8 +28,12 @@ class AppArmorXFlutter {
     String? clientIdentityAlias,
     int playIntegrityCloudProjectNumber = 0,
     bool failClosedPinning = true,
+    bool antiPtraceHardening = false,
     bool killOnConfirmedHooking = false,
     bool enableScreenShield = false,
+    String telemetryEndpoint = '',
+    String telemetryHmacKey = '',
+    int postureIntervalMs = 5000,
     bool installHttpOverrides = true,
   }) async {
     await _channel.invokeMethod<void>('initialize', <String, Object?>{
@@ -40,13 +44,26 @@ class AppArmorXFlutter {
       'clientIdentityAlias': clientIdentityAlias,
       'playIntegrityCloudProjectNumber': playIntegrityCloudProjectNumber,
       'failClosedPinning': failClosedPinning,
+      'antiPtraceHardening': antiPtraceHardening,
       'killOnConfirmedHooking': killOnConfirmedHooking,
       'enableScreenShield': enableScreenShield,
+      'telemetryEndpoint': telemetryEndpoint,
+      'telemetryHmacKey': telemetryHmacKey,
+      'postureIntervalMs': postureIntervalMs,
     });
     await syncAllActivePins();
     if (installHttpOverrides) {
       HttpOverrides.global = createHttpOverrides(failClosed: failClosedPinning);
     }
+  }
+
+  static Future<void> setScreenShieldEnabled(bool enabled) async {
+    await _channel.invokeMethod<void>('setScreenShieldEnabled', enabled);
+  }
+
+  static Future<void> dispose() async {
+    await _channel.invokeMethod<void>('dispose');
+    _cachedHostPins.clear();
   }
 
   static Future<Map<Object?, Object?>> scanPosture() async {

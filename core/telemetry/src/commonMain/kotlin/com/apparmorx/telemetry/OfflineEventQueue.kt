@@ -30,13 +30,15 @@ public class OfflineEventQueue(
     private val storage: QueueStorage,
     public val maxCapacity: Int = DEFAULT_MAX_CAPACITY,
 ) {
+    private val lock = TelemetryLock()
+
     init {
         require(maxCapacity > 0) { "maxCapacity must be positive" }
     }
 
-    public fun enqueue(eventJson: String) {
+    public fun enqueue(eventJson: String): Unit = lock.withLock {
         val sanitized = eventJson.replace('\n', ' ').replace('\r', ' ').trim()
-        if (sanitized.isEmpty()) return
+        if (sanitized.isEmpty()) return@withLock
         try {
             val lines = storage.readLines().filter { it.isNotBlank() }
             val updated = if (lines.size >= maxCapacity) {
@@ -51,11 +53,11 @@ public class OfflineEventQueue(
         }
     }
 
-    public fun popBatch(count: Int): List<String> {
-        if (count <= 0) return emptyList()
-        return try {
+    public fun popBatch(count: Int): List<String> = lock.withLock {
+        if (count <= 0) return@withLock emptyList()
+        return@withLock try {
             val lines = storage.readLines().filter { it.isNotBlank() }
-            if (lines.isEmpty()) return emptyList()
+            if (lines.isEmpty()) return@withLock emptyList()
             val popped = lines.take(count)
             val remaining = lines.drop(count)
             storage.writeLines(remaining)
@@ -65,13 +67,15 @@ public class OfflineEventQueue(
         }
     }
 
-    public fun size(): Int = try {
-        storage.readLines().count { it.isNotBlank() }
-    } catch (_: Exception) {
-        0
+    public fun size(): Int = lock.withLock {
+        try {
+            storage.readLines().count { it.isNotBlank() }
+        } catch (_: Exception) {
+            0
+        }
     }
 
-    public fun clear() {
+    public fun clear(): Unit = lock.withLock {
         try {
             storage.clear()
         } catch (_: Exception) {

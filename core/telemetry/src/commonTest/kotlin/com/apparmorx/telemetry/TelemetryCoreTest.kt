@@ -190,5 +190,26 @@ class TelemetryCoreTest {
         sink.onEvent(event)
         assertEquals(1, delivered.size)
         assertTrue(delivered.single().startsWith("https://otel.example.com/v1/logs|{\"resourceLogs\":"))
+
+        // Blank endpoint is an explicit no-op (never queues or sends)
+        val quietQueue = OfflineEventQueue(InMemoryQueueStorage())
+        val quietSink = OtlpTelemetrySink(
+            endpoint = "   ",
+            dispatcher = TelemetryDispatcher(quietQueue, { _, _, _, _ -> error("must not send") }, { 1L }),
+            applicationId = "com.example.shop",
+        )
+        quietSink.onEvent(event)
+        assertEquals(0, quietQueue.size())
+
+        // Non-HTTPS endpoint rejected even if configured accidentally
+        assertFailsWith<IllegalArgumentException> {
+            dispatcher.dispatchOrQueue("http://insecure.example.com/v1/logs", otlpJson, "secret")
+        }
+
+        // Signature header format matches HmacTelemetryVerifier ("sha256=" + hmac over raw bodyBytes)
+        val bodyBytes = otlpJson.encodeToByteArray()
+        val sigHeader = TelemetryHeaders.computeSignatureHeader("my-secret", bodyBytes)
+        assertTrue(sigHeader.startsWith("sha256="))
+        assertEquals("sha256=${HmacSha256.macHex("my-secret".encodeToByteArray(), bodyBytes)}", sigHeader)
     }
 }

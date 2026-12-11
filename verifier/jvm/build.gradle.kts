@@ -20,6 +20,8 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(project(":sdk"))
+    testImplementation(libs.ktor.client.okhttp)
 }
 
 val localCandidateRepoPath = providers.gradleProperty("apparmorx.candidateRepository").orNull

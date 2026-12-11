@@ -145,6 +145,11 @@ export const AppArmorX = {
       installFetchAttestation(attestedUrlPrefixes);
     }
   },
+  setScreenShieldEnabled: (enabled: boolean): Promise<void> => NativeAppArmorX.setScreenShieldEnabled(enabled),
+  dispose: async (): Promise<void> => {
+    uninstallFetchAttestation();
+    await NativeAppArmorX.dispose();
+  },
   scanPosture: (): Promise<NativePostureReport> => NativeAppArmorX.scanPosture(),
   applySignedPinManifest: (envelopeBase64: string): Promise<boolean> =>
     NativeAppArmorX.applySignedPinManifest(envelopeBase64),

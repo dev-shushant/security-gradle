@@ -17,6 +17,17 @@ public fun AppArmorX.jvm(
         if (manifestCachePersistence == null && pinCacheFile != null) {
             manifestCachePersistence = FilePinManifestPersistence(pinCacheFile)
         }
+        if (telemetryAbi == "unknown") {
+            telemetryAbi = System.getProperty("os.arch") ?: "jvm"
+        }
+        if (debuggable) {
+            raspConfig = raspConfig.copy(
+                enforcement = raspConfig.enforcement.copy(
+                    antiPtraceHardening = false,
+                    killOnConfirmedHooking = false,
+                ),
+            )
+        }
     }
     val cfg = AppArmorXConfig().apply(resolvedConfigure)
     val vault = cfg.customVault ?: JvmHardwareKeyVault()

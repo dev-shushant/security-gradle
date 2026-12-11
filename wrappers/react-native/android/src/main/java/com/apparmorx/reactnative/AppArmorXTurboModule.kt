@@ -7,7 +7,7 @@ import com.apparmorx.pinning.AppArmorXClientKeyManager
 import com.apparmorx.pinning.AppArmorXPinningTrustManager
 import com.apparmorx.pinning.PinFailureMode
 import com.apparmorx.policy.ManifestVerificationResult
-import com.apparmorx.rasp.RaspConfig
+import com.apparmorx.sdk.AndroidScreenShield
 import com.apparmorx.sdk.AppArmorX
 import com.apparmorx.sdk.AppArmorXClient
 import com.apparmorx.sdk.android
@@ -15,6 +15,7 @@ import com.apparmorx.vault.BiometricPromptConfig
 import com.apparmorx.vault.KeyAlgorithm
 import com.apparmorx.vault.KeyProtectionLevel
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -26,6 +27,7 @@ import com.facebook.react.modules.network.ReactCookieJarContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.security.KeyStore
@@ -39,7 +41,7 @@ import javax.net.ssl.X509TrustManager
  */
 public class AppArmorXTurboModule(
     private val reactContext: ReactApplicationContext,
-) : ReactContextBaseJavaModule(reactContext) {
+) : ReactContextBaseJavaModule(reactContext), LifecycleEventListener {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -47,12 +49,37 @@ public class AppArmorXTurboModule(
     private var client: AppArmorXClient? = null
 
     @Volatile
+    private var screenShield: AndroidScreenShield? = null
+
+    @Volatile
     private var configuredClientIdentityAlias: String? = null
 
     @Volatile
     private var configuredFailClosedPinning: Boolean = true
 
+    init {
+        reactContext.addLifecycleEventListener(this)
+    }
+
     override fun getName(): String = "NativeAppArmorX"
+
+    override fun onHostResume() {
+        reactContext.currentActivity?.let { screenShield?.attachActivity(it) }
+    }
+
+    override fun onHostPause() {}
+
+    override fun onHostDestroy() {}
+
+    override fun invalidate() {
+        reactContext.removeLifecycleEventListener(this)
+        screenShield?.release()
+        screenShield = null
+        client?.close()
+        client = null
+        scope.cancel()
+        super.invalidate()
+    }
 
     @ReactMethod
     public fun initialize(config: ReadableMap, promise: Promise) {
@@ -67,31 +94,82 @@ public class AppArmorXTurboModule(
                 0L
             }
             val failClosed = if (config.hasKey("failClosedPinning")) config.getBoolean("failClosedPinning") else true
+            val antiPtrace = if (config.hasKey("antiPtraceHardening")) config.getBoolean("antiPtraceHardening") else false
             val killHooking = if (config.hasKey("killOnConfirmedHooking")) config.getBoolean("killOnConfirmedHooking") else false
             val autoPin = if (config.hasKey("installPinning")) config.getBoolean("installPinning") else true
+            val enableShield = if (config.hasKey("enableScreenShield")) config.getBoolean("enableScreenShield") else false
+            val telemetryUrl = config.getStringOrEmpty("telemetryEndpoint")
+            val telemetryKey = config.getStringOrEmpty("telemetryHmacKey")
+
+            screenShield?.release()
+            screenShield = null
+            client?.close()
+            client = null
 
             val created = AppArmorX.android(reactContext.applicationContext) {
                 if (publicKey.isNotEmpty()) ed25519PublicKey = publicKey
                 if (remoteUrl.isNotEmpty()) remoteManifestUrl = remoteUrl
                 if (mTlsAlias != null) clientIdentityAlias = mTlsAlias
                 if (cloudProject > 0L) playIntegrityCloudProjectNumber = cloudProject
+                if (telemetryUrl.isNotEmpty()) telemetryEndpoint = telemetryUrl
+                if (telemetryKey.isNotEmpty()) telemetryHmacKey = telemetryKey
+                secureScreen = enableShield || secureScreen
                 pinFailureMode = if (failClosed) PinFailureMode.FAIL_CLOSED else PinFailureMode.REPORT_ONLY
-                if (expectedPkg != null || killHooking) {
+                if (expectedPkg != null || antiPtrace || killHooking) {
                     raspConfig = raspConfig.copy(
                         expectedApplicationId = expectedPkg ?: raspConfig.expectedApplicationId,
-                        enforcement = raspConfig.enforcement.copy(killOnConfirmedHooking = killHooking),
+                        enforcement = raspConfig.enforcement.copy(
+                            antiPtraceHardening = antiPtrace || raspConfig.enforcement.antiPtraceHardening,
+                            killOnConfirmedHooking = killHooking || raspConfig.enforcement.killOnConfirmedHooking,
+                        ),
                     )
                 }
             }
             configuredClientIdentityAlias = mTlsAlias
             configuredFailClosedPinning = failClosed
             client = created
+            screenShield = AndroidScreenShield(
+                context = reactContext.applicationContext,
+                initialSecureScreen = enableShield,
+                initialActivity = reactContext.currentActivity,
+            )
             if (autoPin) {
                 applyPinnedOkHttpFactory(created, failClosed)
+            }
+            if (remoteUrl.isNotEmpty()) {
+                scope.launch { runCatching { created.refreshPins(force = false) } }
             }
             promise.resolve(null)
         } catch (t: Throwable) {
             promise.reject("E_APPARMORX_INIT", t.message, t)
+        }
+    }
+
+    @ReactMethod
+    public fun setScreenShieldEnabled(enabled: Boolean, promise: Promise) {
+        try {
+            val shield = screenShield ?: AndroidScreenShield(
+                context = reactContext.applicationContext,
+                initialSecureScreen = enabled,
+                initialActivity = reactContext.currentActivity,
+            ).also { screenShield = it }
+            shield.update(secureScreen = enabled)
+            promise.resolve(null)
+        } catch (t: Throwable) {
+            promise.reject("E_SCREEN_SHIELD", t.message, t)
+        }
+    }
+
+    @ReactMethod
+    public fun dispose(promise: Promise) {
+        try {
+            screenShield?.release()
+            screenShield = null
+            client?.close()
+            client = null
+            promise.resolve(null)
+        } catch (t: Throwable) {
+            promise.reject("E_DISPOSE", t.message, t)
         }
     }
 

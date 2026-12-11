@@ -17,7 +17,9 @@ android {
     }
 }
 
+val apparmorxSdkVersion = (findProperty("apparmorx.sdkVersion") as String?) ?: "2.0.0"
+
 dependencies {
     implementation("com.facebook.react:react-android")
-    implementation("com.apparmorx:sdk:2.0.0")
+    implementation("com.apparmorx:sdk:$apparmorxSdkVersion")
 }

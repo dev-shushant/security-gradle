@@ -1,5 +1,6 @@
 package com.apparmorx.flutter
 
+import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import com.apparmorx.attest.AttestationResult
@@ -7,6 +8,7 @@ import com.apparmorx.attest.RequestBinding
 import com.apparmorx.core.model.SecurityPosture
 import com.apparmorx.pinning.PinFailureMode
 import com.apparmorx.policy.ManifestVerificationResult
+import com.apparmorx.sdk.AndroidScreenShield
 import com.apparmorx.sdk.AppArmorX
 import com.apparmorx.sdk.AppArmorXClient
 import com.apparmorx.sdk.android
@@ -14,6 +16,8 @@ import com.apparmorx.vault.BiometricPromptConfig
 import com.apparmorx.vault.KeyAlgorithm
 import com.apparmorx.vault.KeyProtectionLevel
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -25,8 +29,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
-public class ApparmorxFlutterPlugin : FlutterPlugin, MethodCallHandler, EventChannel.StreamHandler {
+public class ApparmorxFlutterPlugin : FlutterPlugin, ActivityAware, MethodCallHandler, EventChannel.StreamHandler {
     private lateinit var channel: MethodChannel
     private lateinit var postureChannel: EventChannel
     private lateinit var appContext: android.content.Context
@@ -40,6 +45,15 @@ public class ApparmorxFlutterPlugin : FlutterPlugin, MethodCallHandler, EventCha
     @Volatile
     private var postureJob: Job? = null
 
+    @Volatile
+    private var screenShield: AndroidScreenShield? = null
+
+    @Volatile
+    private var currentActivity: WeakReference<Activity>? = null
+
+    @Volatile
+    private var postureIntervalMs: Long = 5_000L
+
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "com.apparmorx.flutter/bridge")
@@ -51,14 +65,33 @@ public class ApparmorxFlutterPlugin : FlutterPlugin, MethodCallHandler, EventCha
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
         postureChannel.setStreamHandler(null)
-        postureJob?.cancel()
+        disposeResources()
         scope.cancel()
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        currentActivity = WeakReference(binding.activity)
+        screenShield?.attachActivity(binding.activity)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {
+        currentActivity = null
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        currentActivity = WeakReference(binding.activity)
+        screenShield?.attachActivity(binding.activity)
+    }
+
+    override fun onDetachedFromActivity() {
+        currentActivity = null
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         val active = client ?: return
         val sink = events ?: return
         postureJob?.cancel()
+        active.startMonitoring(scope = scope, intervalMs = postureIntervalMs)
         postureJob = scope.launch {
             active.posture.collect { posture ->
                 val map = postureToMap(posture)
@@ -70,6 +103,7 @@ public class ApparmorxFlutterPlugin : FlutterPlugin, MethodCallHandler, EventCha
     override fun onCancel(arguments: Any?) {
         postureJob?.cancel()
         postureJob = null
+        client?.stopMonitoring()
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
@@ -81,21 +115,58 @@ public class ApparmorxFlutterPlugin : FlutterPlugin, MethodCallHandler, EventCha
                 val mTlsAlias = call.argument<String>("clientIdentityAlias")
                 val cloudProject = call.argument<Number>("playIntegrityCloudProjectNumber")?.toLong() ?: 0L
                 val failClosed = call.argument<Boolean>("failClosedPinning") ?: true
+                val antiPtrace = call.argument<Boolean>("antiPtraceHardening") ?: false
                 val killHooking = call.argument<Boolean>("killOnConfirmedHooking") ?: false
+                val enableShield = call.argument<Boolean>("enableScreenShield") ?: false
+                val telemetryUrl = call.argument<String>("telemetryEndpoint").orEmpty()
+                val telemetryKey = call.argument<String>("telemetryHmacKey").orEmpty()
+                val intervalMs = (call.argument<Number>("postureIntervalMs")?.toLong() ?: 5_000L).coerceAtLeast(250L)
 
-                client = AppArmorX.android(appContext) {
+                disposeResources()
+                postureIntervalMs = intervalMs
+
+                val created = AppArmorX.android(appContext) {
                     if (pubKey.isNotEmpty()) ed25519PublicKey = pubKey
                     if (remoteUrl.isNotEmpty()) remoteManifestUrl = remoteUrl
                     if (mTlsAlias != null) clientIdentityAlias = mTlsAlias
                     if (cloudProject > 0L) playIntegrityCloudProjectNumber = cloudProject
+                    if (telemetryUrl.isNotEmpty()) telemetryEndpoint = telemetryUrl
+                    if (telemetryKey.isNotEmpty()) telemetryHmacKey = telemetryKey
+                    secureScreen = enableShield || secureScreen
                     pinFailureMode = if (failClosed) PinFailureMode.FAIL_CLOSED else PinFailureMode.REPORT_ONLY
-                    if (expectedPkg != null || killHooking) {
+                    if (expectedPkg != null || antiPtrace || killHooking) {
                         raspConfig = raspConfig.copy(
                             expectedApplicationId = expectedPkg ?: raspConfig.expectedApplicationId,
-                            enforcement = raspConfig.enforcement.copy(killOnConfirmedHooking = killHooking),
+                            enforcement = raspConfig.enforcement.copy(
+                                antiPtraceHardening = antiPtrace || raspConfig.enforcement.antiPtraceHardening,
+                                killOnConfirmedHooking = killHooking || raspConfig.enforcement.killOnConfirmedHooking,
+                            ),
                         )
                     }
                 }
+                client = created
+                val shield = AndroidScreenShield(
+                    context = appContext,
+                    initialSecureScreen = enableShield,
+                    initialActivity = currentActivity?.get(),
+                )
+                screenShield = shield
+                result.success(null)
+            }
+
+            "setScreenShieldEnabled" -> {
+                val enabled = call.arguments as? Boolean ?: false
+                val shield = screenShield ?: AndroidScreenShield(
+                    context = appContext,
+                    initialSecureScreen = enabled,
+                    initialActivity = currentActivity?.get(),
+                ).also { screenShield = it }
+                shield.update(secureScreen = enabled)
+                result.success(null)
+            }
+
+            "dispose" -> {
+                disposeResources()
                 result.success(null)
             }
 
@@ -292,6 +363,15 @@ public class ApparmorxFlutterPlugin : FlutterPlugin, MethodCallHandler, EventCha
 
             else -> result.notImplemented()
         }
+    }
+
+    private fun disposeResources() {
+        postureJob?.cancel()
+        postureJob = null
+        screenShield?.release()
+        screenShield = null
+        client?.close()
+        client = null
     }
 
     private fun postureToMap(posture: SecurityPosture): Map<String, Any?> = mapOf(

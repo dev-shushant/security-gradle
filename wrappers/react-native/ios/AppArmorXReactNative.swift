@@ -23,34 +23,86 @@ public final class AppArmorXReactNative: NSObject {
         let expectedTeamId = config["expectedTeamId"] as? String
         let remoteManifestUrl = config["remoteManifestUrl"] as? String ?? ""
         let clientIdentityAlias = config["clientIdentityAlias"] as? String
+        let antiPtrace = config["antiPtraceHardening"] as? Bool ?? false
+        let killHooking = config["killOnConfirmedHooking"] as? Bool ?? false
         let enableScreenShield = config["enableScreenShield"] as? Bool ?? false
         let installPinning = config["installPinning"] as? Bool ?? true
+        let telemetryEndpoint = config["telemetryEndpoint"] as? String ?? ""
+        let telemetryHmacKey = config["telemetryHmacKey"] as? String ?? ""
 
         let configured = AppArmorXSwiftClient.configure(
             ed25519PublicKey: ed25519PublicKey,
             expectedBundleId: expectedBundleId ?? Bundle.main.bundleIdentifier,
             expectedTeamId: expectedTeamId,
             remoteManifestUrl: remoteManifestUrl,
-            clientIdentityLabel: clientIdentityAlias
+            clientIdentityLabel: clientIdentityAlias,
+            antiPtraceHardening: antiPtrace,
+            killOnConfirmedHooking: killHooking,
+            telemetryEndpoint: telemetryEndpoint,
+            telemetryHmacKey: telemetryHmacKey
         )
         self.client = configured
 
         if installPinning {
-            self.urlSessionDelegate = configured.makePinnedSessionDelegate(clientIdentityLabel: clientIdentityAlias)
-            AppArmorXPinnedURLProtocol.sharedClient = configured
-            URLProtocol.registerClass(AppArmorXPinnedURLProtocol.self)
+            activatePinnedNetworking(for: configured, identityAlias: clientIdentityAlias)
+        }
+
+        if !remoteManifestUrl.isEmpty {
+            Task {
+                _ = try? await configured.refreshPins(force: false)
+            }
         }
 
         #if canImport(UIKit)
-        if enableScreenShield {
-            Task { @MainActor in
+        Task { @MainActor in
+            if enableScreenShield {
                 let shield = self.screenShield ?? AppArmorXScreenShield()
                 shield.start()
                 self.screenShield = shield
+            } else {
+                self.screenShield?.stop()
             }
         }
         #endif
 
+        resolver(nil)
+    }
+
+    @objc
+    public func setScreenShieldEnabled(
+        _ enabled: Bool,
+        resolver: @escaping (Any?) -> Void,
+        rejecter: @escaping (String, String, Error?) -> Void
+    ) {
+        #if canImport(UIKit)
+        Task { @MainActor in
+            if enabled {
+                let shield = self.screenShield ?? AppArmorXScreenShield()
+                shield.start()
+                self.screenShield = shield
+            } else {
+                self.screenShield?.stop()
+            }
+        }
+        #endif
+        resolver(nil)
+    }
+
+    @objc
+    public func dispose(
+        _ resolver: @escaping (Any?) -> Void,
+        rejecter: @escaping (String, String, Error?) -> Void
+    ) {
+        client?.close()
+        client = nil
+        urlSessionDelegate = nil
+        AppArmorXPinnedURLProtocol.sharedClient = nil
+        #if canImport(UIKit)
+        Task { @MainActor in
+            self.screenShield?.stop()
+            self.screenShield = nil
+        }
+        #endif
         resolver(nil)
     }
 
@@ -148,10 +200,19 @@ public final class AppArmorXReactNative: NSObject {
             rejecter("E_NOT_INITIALIZED", "Call AppArmorX.initialize() first", nil)
             return
         }
-        self.urlSessionDelegate = client.makePinnedSessionDelegate()
-        AppArmorXPinnedURLProtocol.sharedClient = client
-        URLProtocol.registerClass(AppArmorXPinnedURLProtocol.self)
+        activatePinnedNetworking(for: client, identityAlias: nil)
         resolver(nil)
+    }
+
+    private func activatePinnedNetworking(for activeClient: AppArmorXSwiftClient, identityAlias: String?) {
+        self.urlSessionDelegate = activeClient.makePinnedSessionDelegate(clientIdentityLabel: identityAlias)
+        AppArmorXPinnedURLProtocol.sharedClient = activeClient
+        URLProtocol.registerClass(AppArmorXPinnedURLProtocol.self)
+        let selector = NSSelectorFromString("install")
+        if let installer = NSClassFromString("AppArmorXPinnedSessionInstaller") as? NSObject.Type,
+           installer.responds(to: selector) {
+            _ = installer.perform(selector)
+        }
     }
 
     @objc

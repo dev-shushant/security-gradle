@@ -9,8 +9,12 @@ class FlutterInitConfig {
     this.clientIdentityAlias,
     this.playIntegrityCloudProjectNumber = 0,
     this.failClosedPinning = true,
+    this.antiPtraceHardening = false,
     this.killOnConfirmedHooking = false,
     this.enableScreenShield = false,
+    this.telemetryEndpoint = '',
+    this.telemetryHmacKey = '',
+    this.postureIntervalMs = 5000,
   });
 
   String ed25519PublicKey;
@@ -20,8 +24,12 @@ class FlutterInitConfig {
   String? clientIdentityAlias;
   int playIntegrityCloudProjectNumber;
   bool failClosedPinning;
+  bool antiPtraceHardening;
   bool killOnConfirmedHooking;
   bool enableScreenShield;
+  String telemetryEndpoint;
+  String telemetryHmacKey;
+  int postureIntervalMs;
 }
 
 class FlutterEvidenceItem {
@@ -82,6 +90,12 @@ class FlutterAttestEnvelope {
 abstract class AppArmorXHostApi {
   @async
   void initialize(FlutterInitConfig config);
+
+  @async
+  void setScreenShieldEnabled(bool enabled);
+
+  @async
+  void dispose();
 
   @async
   FlutterPostureReport scanPosture();

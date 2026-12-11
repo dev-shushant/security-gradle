@@ -36,13 +36,18 @@ export interface NativeInitConfig {
   clientIdentityAlias?: string;
   playIntegrityCloudProjectNumber?: number;
   failClosedPinning?: boolean;
+  antiPtraceHardening?: boolean;
   killOnConfirmedHooking?: boolean;
   installPinning?: boolean;
   enableScreenShield?: boolean;
+  telemetryEndpoint?: string;
+  telemetryHmacKey?: string;
 }
 
 export interface Spec extends TurboModule {
   initialize(config: NativeInitConfig): Promise<void>;
+  setScreenShieldEnabled(enabled: boolean): Promise<void>;
+  dispose(): Promise<void>;
   scanPosture(): Promise<NativePostureReport>;
   applySignedPinManifest(envelopeBase64: string): Promise<boolean>;
   applySignedPolicy(envelopeBase64: string): Promise<boolean>;

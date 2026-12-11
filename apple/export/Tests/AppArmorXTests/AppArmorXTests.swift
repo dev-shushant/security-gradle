@@ -41,4 +41,43 @@ final class AppArmorXSwiftTests: XCTestCase {
         }
         XCTAssertEqual(streamCount, 1)
     }
+
+    func testRequiredChecksBundleIdTeamIdAndOptInParameters() async throws {
+        // 1. Mismatched expectedBundleId triggers ios-bundle-id DETECTED -> RESTRICTED (when bundleIdentifier is present)
+        let mismatchClient = AppArmorXSwiftClient(
+            expectedBundleId: "com.apparmorx.mismatched.bundle",
+            persistentKeychain: false,
+            antiPtraceHardening: false,
+            killOnConfirmedHooking: false,
+            debuggable: true,
+            telemetryEndpoint: "",
+            telemetryHmacKey: ""
+        )
+        let mismatchPosture = mismatchClient.scanPosture()
+        if Bundle.main.bundleIdentifier != nil {
+            XCTAssertEqual(mismatchPosture.state, "RESTRICTED")
+            XCTAssertTrue(mismatchPosture.evidence.contains { $0.checkId == "ios-bundle-id" && $0.status == "DETECTED" })
+        } else {
+            XCTAssertTrue(mismatchPosture.evidence.contains { $0.checkId == "ios-bundle-id" && $0.status == "UNAVAILABLE" })
+        }
+        try await mismatchClient.flushTelemetry()
+        mismatchClient.close()
+
+        // 2. Setting expectedTeamId includes ios-signature in requiredChecks -> UNAVAILABLE on Simulator (never READY);
+        // ios-environment-simulator is also DETECTED on Simulator so state is RESTRICTED or INDETERMINATE.
+        let teamClient = AppArmorXSwiftClient(
+            expectedBundleId: nil,
+            expectedTeamId: "TEAM123456",
+            persistentKeychain: false,
+            antiPtraceHardening: true,
+            killOnConfirmedHooking: true,
+            debuggable: true
+        )
+        let teamPosture = teamClient.scanPosture()
+        XCTAssertNotEqual(teamPosture.state, "READY")
+        XCTAssertTrue(["INDETERMINATE", "RESTRICTED"].contains(teamPosture.state))
+        XCTAssertTrue(teamPosture.evidence.contains { $0.checkId == "ios-signature" && $0.status == "UNAVAILABLE" })
+        XCTAssertTrue(teamPosture.evidence.contains { $0.checkId == "ios-environment-simulator" && $0.status == "DETECTED" })
+        teamClient.close()
+    }
 }

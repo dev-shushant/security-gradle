@@ -45,10 +45,14 @@ Security claims should be falsifiable, so these are stated up front. This is the
 - Application module only: applying the `:plugin` Gradle plugin to an Android library module fails the build by design.
 - **Flutter / React Native wrapper status.** React Native (`wrappers/react-native`) Node tests, `npm pack`
   tarball contents, and `AppArmorXReactNative.podspec` + `AppArmorX.podspec` Ruby syntax pass locally,
-  covering canonical binding, header formatting, and `fetch()` prefix interception. Flutter
-  (`wrappers/flutter` + `samples/flutter-app`) passes `flutter analyze` and `flutter test` under
-  Flutter 3.50.1 / Dart 3.14.0, including OpenSSL SPKI DER extraction, live TLS `HttpServer.bindSecure`
-  handshake checks via `AppArmorXHttpOverrides` (valid SPKI match, mismatch reject, untrusted-CA
-  fail-closed), and `MethodChannel`/`EventChannel` bridging. Full `flutter build apk`/`ios` and React
-  Native Gradle/Metro host builds are not yet run in this workspace, and protecting the native shell does
-  not obfuscate Dart snapshots (`--obfuscate`) or Hermes JS bytecode on its own.
+  covering canonical binding, header formatting, `fetch()` prefix interception, `AndroidScreenShield`
+  wiring, `RCTSetCustomNSURLSessionConfigurationProvider` iOS `URLSession` pinning installation, and
+  opt-in hardening/telemetry forwarding. Flutter (`wrappers/flutter` + `samples/flutter-app`) passes
+  `flutter analyze` and `flutter test` under Flutter 3.50.1 / Dart 3.14.0, including OpenSSL SPKI DER
+  extraction, live TLS `HttpServer.bindSecure` handshake checks via `AppArmorXHttpOverrides` (valid
+  SPKI match, mismatch reject, untrusted-CA fail-closed), `ActivityAware`/`AndroidScreenShield` lifecycle
+  wiring, and `MethodChannel`/`EventChannel` bridging. Full `flutter build apk`/`ios` and React Native
+  Gradle/Metro host builds are not yet run in this workspace, and protecting the native shell does not
+  obfuscate Dart snapshots (`--obfuscate`) or Hermes JS bytecode on its own. Note also that any
+  app-distributed HMAC telemetry key is extractable by a reverse engineer and authenticates the endpoint
+  pipeline against casual noise rather than proving an uncompromised client.

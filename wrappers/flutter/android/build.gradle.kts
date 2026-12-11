@@ -17,6 +17,8 @@ android {
     }
 }
 
+val apparmorxSdkVersion = (findProperty("apparmorx.sdkVersion") as String?) ?: "2.0.0"
+
 dependencies {
-    implementation("com.apparmorx:sdk:2.0.0")
+    implementation("com.apparmorx:sdk:$apparmorxSdkVersion")
 }

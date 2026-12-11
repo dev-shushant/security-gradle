@@ -2,10 +2,9 @@ package com.apparmorx.apple
 
 import com.apparmorx.attest.AppleAppAttestProvider
 import com.apparmorx.attest.AttestationResult
-import com.apparmorx.attest.KeychainAppAttestKeyIdStore
 import com.apparmorx.attest.RequestBinding
-import com.apparmorx.attest.UserDefaultsAppAttestKeyIdStore
 import com.apparmorx.attest.currentEpochSeconds
+import com.apparmorx.core.model.EnforcementPolicy
 import com.apparmorx.core.model.EvidenceItem
 import com.apparmorx.pinning.PinManifestStore
 import com.apparmorx.policy.ManifestVerificationResult
@@ -17,9 +16,9 @@ import com.apparmorx.rasp.RaspEngine
 import com.apparmorx.sdk.AppArmorX
 import com.apparmorx.sdk.AppArmorXClient
 import com.apparmorx.sdk.apple
-import com.apparmorx.vault.AppleHardwareKeyVault
 import com.apparmorx.vault.BiometricPromptConfig
 import com.apparmorx.vault.EncryptedPayload
+import com.apparmorx.vault.HardwareKeyVault
 import com.apparmorx.vault.KeyAlgorithm
 import com.apparmorx.vault.KeyMetadata
 import com.apparmorx.vault.KeyProtectionLevel
@@ -67,23 +66,43 @@ public class AppArmorXApple(
     remoteManifestUrl: String = "",
     public val clientIdentityLabel: String? = null,
     persistentKeychain: Boolean = true,
+    antiPtraceHardening: Boolean = false,
+    killOnConfirmedHooking: Boolean = false,
+    debuggable: Boolean = false,
+    telemetryEndpoint: String = "",
+    telemetryHmacKey: String = "",
 ) {
+    private val required: Set<String> = buildSet {
+        add("ios-dyld-injection")
+        add("ios-native-debugger")
+        if (!expectedBundleId.isNullOrBlank()) add("ios-bundle-id")
+        if (!expectedTeamId.isNullOrBlank()) add("ios-signature")
+    }
+
     private val client: AppArmorXClient = AppArmorX.apple {
         this.ed25519PublicKey = ed25519PublicKey
         this.remoteManifestUrl = remoteManifestUrl
         this.clientIdentityAlias = clientIdentityLabel
+        this.debuggable = debuggable
+        this.telemetryEndpoint = telemetryEndpoint
+        this.telemetryHmacKey = telemetryHmacKey
         this.raspConfig = RaspConfig(
             expectedBundleId = expectedBundleId,
             expectedAppleTeamId = expectedTeamId,
-            requiredChecks = setOf("ios-dyld-injection", "ios-native-debugger"),
+            requiredChecks = required,
+            enforcement = EnforcementPolicy.DEFAULT.copy(
+                antiPtraceHardening = antiPtraceHardening && !debuggable,
+                killOnConfirmedHooking = killOnConfirmedHooking && !debuggable,
+            ),
         )
         this.applePersistentKeychain = persistentKeychain
     }
 
-    private val vault: AppleHardwareKeyVault = AppleHardwareKeyVault(persistentKeys = persistentKeychain)
-    private val appAttest: AppleAppAttestProvider = AppleAppAttestProvider(
-        keyStore = if (persistentKeychain) KeychainAppAttestKeyIdStore() else UserDefaultsAppAttestKeyIdStore(),
-    )
+    private val vault: HardwareKeyVault
+        get() = client.vault
+
+    private val appAttest: com.apparmorx.attest.AttestationProvider
+        get() = client.attestation
 
     public fun scanPosture(): ApplePostureSummary {
         val posture = client.scan()
@@ -101,6 +120,14 @@ public class AppArmorXApple(
                 )
             },
         )
+    }
+
+    public suspend fun flushTelemetry() {
+        client.flushTelemetry()
+    }
+
+    public fun close() {
+        client.close()
     }
 
     public fun applySignedPinManifest(envelopeBytes: ByteArray): Boolean {
@@ -184,7 +211,9 @@ public class AppArmorXApple(
     ).getOrThrow()
 
     public suspend fun bootstrapAttestKey(challengeHash32Bytes: ByteArray): AppleBootstrapAttestResult {
-        val (keyId, attestObj) = appAttest.bootstrapAttestKey(challengeHash32Bytes).getOrThrow()
+        val appleProvider = appAttest as? AppleAppAttestProvider
+            ?: throw IllegalStateException("App Attest provider unavailable")
+        val (keyId, attestObj) = appleProvider.bootstrapAttestKey(challengeHash32Bytes).getOrThrow()
         return AppleBootstrapAttestResult(keyId = keyId, attestationObjectBase64Url = attestObj)
     }
 

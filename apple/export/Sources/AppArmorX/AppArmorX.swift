@@ -30,6 +30,12 @@ public final class AppArmorXSwiftClient: @unchecked Sendable {
         return fallback
     }
 
+#if DEBUG
+    public static let defaultDebuggable = true
+#else
+    public static let defaultDebuggable = false
+#endif
+
     @discardableResult
     public static func configure(
         ed25519PublicKey: String = "",
@@ -37,7 +43,12 @@ public final class AppArmorXSwiftClient: @unchecked Sendable {
         expectedTeamId: String? = nil,
         remoteManifestUrl: String = "",
         clientIdentityLabel: String? = nil,
-        persistentKeychain: Bool = true
+        persistentKeychain: Bool = true,
+        antiPtraceHardening: Bool = false,
+        killOnConfirmedHooking: Bool = false,
+        debuggable: Bool = AppArmorXSwiftClient.defaultDebuggable,
+        telemetryEndpoint: String = "",
+        telemetryHmacKey: String = ""
     ) -> AppArmorXSwiftClient {
         let client = AppArmorXSwiftClient(
             ed25519PublicKey: ed25519PublicKey,
@@ -45,7 +56,12 @@ public final class AppArmorXSwiftClient: @unchecked Sendable {
             expectedTeamId: expectedTeamId,
             remoteManifestUrl: remoteManifestUrl,
             clientIdentityLabel: clientIdentityLabel,
-            persistentKeychain: persistentKeychain
+            persistentKeychain: persistentKeychain,
+            antiPtraceHardening: antiPtraceHardening,
+            killOnConfirmedHooking: killOnConfirmedHooking,
+            debuggable: debuggable,
+            telemetryEndpoint: telemetryEndpoint,
+            telemetryHmacKey: telemetryHmacKey
         )
         lock.lock()
         _shared = client
@@ -59,7 +75,12 @@ public final class AppArmorXSwiftClient: @unchecked Sendable {
         expectedTeamId: String? = nil,
         remoteManifestUrl: String = "",
         clientIdentityLabel: String? = nil,
-        persistentKeychain: Bool = true
+        persistentKeychain: Bool = true,
+        antiPtraceHardening: Bool = false,
+        killOnConfirmedHooking: Bool = false,
+        debuggable: Bool = AppArmorXSwiftClient.defaultDebuggable,
+        telemetryEndpoint: String = "",
+        telemetryHmacKey: String = ""
     ) {
         self.bridge = AppArmorXApple(
             ed25519PublicKey: ed25519PublicKey,
@@ -67,12 +88,25 @@ public final class AppArmorXSwiftClient: @unchecked Sendable {
             expectedTeamId: expectedTeamId,
             remoteManifestUrl: remoteManifestUrl,
             clientIdentityLabel: clientIdentityLabel,
-            persistentKeychain: persistentKeychain
+            persistentKeychain: persistentKeychain,
+            antiPtraceHardening: antiPtraceHardening,
+            killOnConfirmedHooking: killOnConfirmedHooking,
+            debuggable: debuggable,
+            telemetryEndpoint: telemetryEndpoint,
+            telemetryHmacKey: telemetryHmacKey
         )
     }
 
     public func scanPosture() -> ApplePostureSummary {
         bridge.scanPosture()
+    }
+
+    public func flushTelemetry() async throws {
+        try await bridge.flushTelemetry()
+    }
+
+    public func close() {
+        bridge.close()
     }
 
     public func postureStream(intervalSeconds: TimeInterval = 5.0) -> AsyncStream<ApplePostureSummary> {

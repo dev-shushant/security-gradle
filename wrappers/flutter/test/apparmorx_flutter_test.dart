@@ -242,6 +242,10 @@ void main() {
     await AppArmorXFlutter.initialize(
       ed25519PublicKey: 'MCowBQYDK2VwAyEAtest',
       remoteManifestUrl: 'https://cdn.example.com/pins.json',
+      antiPtraceHardening: true,
+      telemetryEndpoint: 'https://otel.example.com/v1/logs',
+      telemetryHmacKey: 'hmac-secret',
+      postureIntervalMs: 2500,
       enableScreenShield: true,
     );
 
@@ -249,6 +253,12 @@ void main() {
     expect(HttpOverrides.current, isA<AppArmorXHttpOverrides>());
     expect(AppArmorXFlutter.resolvePinsForHost('pay.api.example.com'), <String>['pinA=']);
     expect(AppArmorXFlutter.resolvePinsForHost('other.example.net'), isEmpty);
+
+    await AppArmorXFlutter.setScreenShieldEnabled(false);
+    expect(recordedMethods, contains('setScreenShieldEnabled'));
+
+    await AppArmorXFlutter.dispose();
+    expect(recordedMethods, contains('dispose'));
 
     final posture = await AppArmorXFlutter.scanPosture();
     expect(posture['state'], 'READY');
@@ -287,5 +297,43 @@ void main() {
       (_) {},
     );
     expect((await streamFuture)['state'], 'RESTRICTED');
+  });
+
+  test('AppArmorXFlutter validates config arguments forwarded to native initialize', () async {
+    Map<String, Object?>? capturedInitArgs;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(bridgeChannel, (MethodCall call) async {
+      if (call.method == 'initialize') {
+        capturedInitArgs = Map<String, Object?>.from(call.arguments as Map);
+        return null;
+      }
+      if (call.method == 'getAllActivePins') {
+        return <String, List<String>>{};
+      }
+      if (call.method == 'refreshPins') {
+        throw PlatformException(code: 'E_REFRESH_PINS', message: 'offline');
+      }
+      return null;
+    });
+
+    await AppArmorXFlutter.initialize(
+      ed25519PublicKey: 'pk',
+      expectedPackageOrBundleId: 'com.apparmorx.demo',
+      antiPtraceHardening: true,
+      killOnConfirmedHooking: false,
+      telemetryEndpoint: 'https://telemetry.apparmorx.example/logs',
+      telemetryHmacKey: 'secret-1',
+      postureIntervalMs: 3000,
+      enableScreenShield: true,
+      installHttpOverrides: false,
+    );
+
+    expect(capturedInitArgs, isNotNull);
+    expect(capturedInitArgs!['antiPtraceHardening'], isTrue);
+    expect(capturedInitArgs!['telemetryEndpoint'], 'https://telemetry.apparmorx.example/logs');
+    expect(capturedInitArgs!['telemetryHmacKey'], 'secret-1');
+    expect(capturedInitArgs!['postureIntervalMs'], 3000);
+    expect(capturedInitArgs!['enableScreenShield'], isTrue);
+    await expectLater(AppArmorXFlutter.refreshPins(), throwsA(isA<PlatformException>()));
   });
 }

@@ -1,9 +1,38 @@
 #import <React/RCTBridgeModule.h>
+#if __has_include(<React/RCTHTTPRequestHandler.h>)
+#import <React/RCTHTTPRequestHandler.h>
+#endif
+
+@interface AppArmorXReactNative : NSObject
++ (NSURLSessionConfiguration *)makePinnedSessionConfiguration;
+@end
+
+@interface AppArmorXPinnedSessionInstaller : NSObject
++ (void)install;
+@end
+
+@implementation AppArmorXPinnedSessionInstaller
++ (void)install
+{
+#if __has_include(<React/RCTHTTPRequestHandler.h>)
+  RCTSetCustomNSURLSessionConfigurationProvider(^NSURLSessionConfiguration *{
+    return [AppArmorXReactNative makePinnedSessionConfiguration];
+  });
+#endif
+}
+@end
 
 @interface RCT_EXTERN_REMAP_MODULE(NativeAppArmorX, AppArmorXReactNative, NSObject)
 
 RCT_EXTERN_METHOD(initialize:(NSDictionary *)config
                   resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(setScreenShieldEnabled:(BOOL)enabled
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(dispose:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(scanPosture:(RCTPromiseResolveBlock)resolve

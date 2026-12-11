@@ -34,13 +34,21 @@ class AppArmorXAttestationPluginTest {
                 )
         }
 
+        val expectedHash = com.apparmorx.attest.RequestBinding.compute(
+            method = "POST",
+            canonicalPathWithQuery = "/v1/transfers",
+            epochSeconds = 1_750_000_100L,
+            nonceUuid = "fixed-nonce",
+            bodyBytes = "{\"a\":1}".encodeToByteArray(),
+        ).requestHashBase64Url
+
         val engine = MockEngine { req ->
             if (req.url.encodedPath == "/v1/transfers") {
                 sawAuthHeaders = req.headers[AttestationHeaders.ATTEST] == "assertion-cbor" &&
                     req.headers[AttestationHeaders.KEY_ID] == "kid-apple" &&
                     req.headers[AttestationHeaders.NONCE] == "fixed-nonce" &&
                     req.headers[AttestationHeaders.TIMESTAMP] == "1750000100" &&
-                    !req.headers[AttestationHeaders.REQUEST_HASH].isNullOrBlank()
+                    req.headers[AttestationHeaders.REQUEST_HASH] == expectedHash
             } else {
                 sawHealthHeaders = req.headers[AttestationHeaders.ATTEST] != null
             }

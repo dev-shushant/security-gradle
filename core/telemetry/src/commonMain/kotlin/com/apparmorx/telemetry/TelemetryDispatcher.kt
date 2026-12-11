@@ -22,6 +22,8 @@ public class TelemetryDispatcher(
     private val clockMs: () -> Long,
     public val flushBatchSize: Int = DEFAULT_FLUSH_BATCH_SIZE,
 ) {
+    private val stateLock = TelemetryLock()
+
     public var consecutiveFailures: Int = 0
         private set
 
@@ -39,15 +41,18 @@ public class TelemetryDispatcher(
         headers.forEach { (name, value) -> validateTelemetryHeader(name, value) }
 
         val now = clockMs()
-        if (now < circuitBreakerUntilMs) {
+        val open = stateLock.withLock { now < circuitBreakerUntilMs }
+        if (open) {
             queue.enqueue(jsonBody)
             return
         }
 
         try {
             transport.sendHttpsPost(trimmed, jsonBody, hmacKey, headers)
-            consecutiveFailures = 0
-            circuitBreakerUntilMs = 0L
+            stateLock.withLock {
+                consecutiveFailures = 0
+                circuitBreakerUntilMs = 0L
+            }
             flushQueuedEvents(trimmed, hmacKey, headers)
         } catch (_: Exception) {
             handleFailure(jsonBody, now)
@@ -62,7 +67,8 @@ public class TelemetryDispatcher(
         val trimmed = endpoint.trim()
         if (!trimmed.startsWith("https://")) return
         val now = clockMs()
-        if (now < circuitBreakerUntilMs) return
+        val open = stateLock.withLock { now < circuitBreakerUntilMs }
+        if (open) return
 
         val batch = queue.popBatch(flushBatchSize)
         for ((index, queuedEvent) in batch.withIndex()) {
@@ -72,8 +78,10 @@ public class TelemetryDispatcher(
                 for (remaining in batch.subList(index, batch.size)) {
                     queue.enqueue(remaining)
                 }
-                val failures = ++consecutiveFailures
-                circuitBreakerUntilMs = now + calculateBackoff(failures)
+                stateLock.withLock {
+                    val failures = ++consecutiveFailures
+                    circuitBreakerUntilMs = now + calculateBackoff(failures)
+                }
                 break
             }
         }
@@ -81,9 +89,11 @@ public class TelemetryDispatcher(
 
     private fun handleFailure(jsonBody: String, nowMs: Long) {
         queue.enqueue(jsonBody)
-        val failures = ++consecutiveFailures
-        if (failures >= CIRCUIT_BREAKER_THRESHOLD) {
-            circuitBreakerUntilMs = nowMs + calculateBackoff(failures)
+        stateLock.withLock {
+            val failures = ++consecutiveFailures
+            if (failures >= CIRCUIT_BREAKER_THRESHOLD) {
+                circuitBreakerUntilMs = nowMs + calculateBackoff(failures)
+            }
         }
     }
 
@@ -94,8 +104,10 @@ public class TelemetryDispatcher(
     }
 
     public fun resetStateForTesting() {
-        consecutiveFailures = 0
-        circuitBreakerUntilMs = 0L
+        stateLock.withLock {
+            consecutiveFailures = 0
+            circuitBreakerUntilMs = 0L
+        }
     }
 
     public companion object {

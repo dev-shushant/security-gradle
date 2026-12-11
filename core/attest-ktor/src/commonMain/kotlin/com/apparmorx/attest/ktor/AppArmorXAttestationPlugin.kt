@@ -7,9 +7,9 @@ import com.apparmorx.attest.AttestationResilienceMode
 import com.apparmorx.attest.AttestationResult
 import com.apparmorx.attest.RequestBinding
 import com.apparmorx.attest.currentEpochSeconds
+import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.header
 import io.ktor.http.content.OutgoingContent
 
 /**
@@ -38,12 +38,14 @@ public class AppArmorXAttestationConfig {
 public val AppArmorXAttestation: io.ktor.client.plugins.api.ClientPlugin<AppArmorXAttestationConfig> =
     createClientPlugin("AppArmorXAttestation", ::AppArmorXAttestationConfig) {
         val cfg = pluginConfig
-        onRequest { request, content ->
-            if (!cfg.routeMatcher(request)) return@onRequest
-            val provider = cfg.provider ?: return@onRequest
+        on(Send) { request ->
+            if (!cfg.routeMatcher(request)) return@on proceed(request)
+            val provider = cfg.provider ?: return@on proceed(request)
 
-            val bodyBytes = when (content) {
+            val bodyBytes = when (val content = request.body) {
                 is OutgoingContent.ByteArrayContent -> content.bytes()
+                is String -> content.encodeToByteArray()
+                is ByteArray -> content
                 else -> ByteArray(0)
             }
             val builtUrl = request.url.build()
@@ -64,7 +66,7 @@ public val AppArmorXAttestation: io.ktor.client.plugins.api.ClientPlugin<AppArmo
             when (result) {
                 is AttestationResult.Success -> {
                     for ((k, v) in result.toHeaders()) {
-                        request.header(k, v)
+                        request.headers[k] = v
                     }
                 }
 
@@ -77,11 +79,11 @@ public val AppArmorXAttestation: io.ktor.client.plugins.api.ClientPlugin<AppArmo
                             message = "Attestation unavailable (${result.reason}) on high-risk device",
                         )
                     }
-                    request.header(AttestationHeaders.PLATFORM, result.platform)
-                    request.header(AttestationHeaders.TIMESTAMP, binding.epochSeconds.toString())
-                    request.header(AttestationHeaders.NONCE, binding.nonceUuid)
-                    request.header(AttestationHeaders.REQUEST_HASH, binding.requestHashBase64Url)
-                    request.header("X-AppArmorX-Attest-Unavailable", result.reason)
+                    request.headers[AttestationHeaders.PLATFORM] = result.platform
+                    request.headers[AttestationHeaders.TIMESTAMP] = binding.epochSeconds.toString()
+                    request.headers[AttestationHeaders.NONCE] = binding.nonceUuid
+                    request.headers[AttestationHeaders.REQUEST_HASH] = binding.requestHashBase64Url
+                    request.headers["X-AppArmorX-Attest-Unavailable"] = result.reason
                 }
 
                 is AttestationResult.Failure -> {
@@ -93,5 +95,6 @@ public val AppArmorXAttestation: io.ktor.client.plugins.api.ClientPlugin<AppArmo
                     }
                 }
             }
+            proceed(request)
         }
     }

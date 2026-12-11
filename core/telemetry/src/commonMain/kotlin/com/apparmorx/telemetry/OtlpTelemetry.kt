@@ -83,9 +83,10 @@ public class OtlpTelemetrySink(
     private val headers: Map<String, String> = emptyMap(),
     private val osVersion: Int = 0,
     private val abi: String = "unknown",
-    private val eventIdFactory: () -> String = { "evt-${counter++}" },
+    private val eventIdFactory: () -> String = { nextDefaultEventId() },
 ) : TelemetrySink {
     override fun onPosture(posture: SecurityPosture) {
+        if (endpoint.isBlank()) return
         val detected = posture.evidence
             .filter { it.status == Status.DETECTED && !it.isAdvisory }
             .map { it.checkId }
@@ -120,6 +121,9 @@ public class OtlpTelemetrySink(
     }
 
     private companion object {
+        private val counterLock = TelemetryLock()
         private var counter: Long = 1L
+
+        private fun nextDefaultEventId(): String = counterLock.withLock { "evt-${counter++}" }
     }
 }

@@ -4,6 +4,8 @@ export interface AppArmorXExpoPluginProps {
   remoteManifestUrl?: string;
   expectedTeamId?: string;
   enableScreenShield?: boolean;
+  antiPtraceHardening?: boolean;
+  telemetryEndpoint?: string;
   iosMinimumVersion?: string;
 }
 
@@ -38,6 +40,8 @@ export function withAppArmorX(config: Record<string, any>, props: AppArmorXExpoP
         remoteManifestUrl: props.remoteManifestUrl ?? '',
         expectedTeamId: props.expectedTeamId ?? '',
         enableScreenShield: Boolean(props.enableScreenShield),
+        antiPtraceHardening: Boolean(props.antiPtraceHardening),
+        telemetryEndpoint: props.telemetryEndpoint ?? '',
       },
     },
   };

@@ -31,21 +31,35 @@ test('envelopeToHttpHeaders and RN bridge surface preserve unavailable status an
   assert.ok(indexSource.includes('encryptWithVault'));
   assert.ok(indexSource.includes('decryptWithVault'));
   assert.ok(indexSource.includes('refreshPins'));
+  assert.ok(indexSource.includes('setScreenShieldEnabled'));
+  assert.ok(indexSource.includes('dispose'));
+
+  const specSource = fs.readFileSync(path.join(rootDir, 'src/NativeAppArmorX.ts'), 'utf8');
+  assert.ok(specSource.includes('antiPtraceHardening'));
+  assert.ok(specSource.includes('telemetryEndpoint'));
+  assert.ok(specSource.includes('telemetryHmacKey'));
+  assert.ok(specSource.includes('setScreenShieldEnabled'));
+  assert.ok(specSource.includes('dispose'));
 
   const androidTurbo = fs.readFileSync(
     path.join(rootDir, 'android/src/main/java/com/apparmorx/reactnative/AppArmorXTurboModule.kt'),
     'utf8',
   );
   assert.ok(androidTurbo.includes('AppArmorXClientKeyManager'));
-  assert.ok(androidTurbo.includes('encryptWithVault'));
-  assert.ok(androidTurbo.includes('decryptWithVault'));
+  assert.ok(androidTurbo.includes('AndroidScreenShield'));
+  assert.ok(androidTurbo.includes('setScreenShieldEnabled'));
   assert.ok(androidTurbo.includes('refreshPins'));
 
   const iosBridge = fs.readFileSync(path.join(rootDir, 'ios/AppArmorXReactNative.swift'), 'utf8');
   assert.ok(iosBridge.includes('AppArmorXPinnedURLProtocol'));
-  assert.ok(iosBridge.includes('encryptWithVault'));
-  assert.ok(iosBridge.includes('decryptWithVault'));
-  assert.ok(iosBridge.includes('refreshPins'));
+  assert.ok(iosBridge.includes('AppArmorXPinnedSessionInstaller'));
+  assert.ok(iosBridge.includes('setScreenShieldEnabled'));
+  assert.ok(iosBridge.includes('dispose'));
+
+  const objcBridge = fs.readFileSync(path.join(rootDir, 'ios/AppArmorXReactNativeBridge.m'), 'utf8');
+  assert.ok(objcBridge.includes('RCTSetCustomNSURLSessionConfigurationProvider'));
+  assert.ok(objcBridge.includes('setScreenShieldEnabled'));
+  assert.ok(objcBridge.includes('dispose'));
 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   assert.equal(pkg.name, '@apparmorx/react-native');

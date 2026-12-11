@@ -97,14 +97,29 @@ public class JdbcAppAttestKeyRegistry(
                 upd.executeUpdate()
             }
             if (updated == 0) {
-                conn.prepareStatement(
-                    "INSERT INTO $tableName (key_id, public_key_spki_b64, sign_count, is_dev) VALUES (?, ?, ?, ?)",
-                ).use { ins ->
-                    ins.setString(1, key.keyId)
-                    ins.setString(2, encoded)
-                    ins.setLong(3, key.signCount)
-                    ins.setBoolean(4, key.isDevelopmentEnvironment)
-                    ins.executeUpdate()
+                try {
+                    conn.prepareStatement(
+                        "INSERT INTO $tableName (key_id, public_key_spki_b64, sign_count, is_dev) VALUES (?, ?, ?, ?)",
+                    ).use { ins ->
+                        ins.setString(1, key.keyId)
+                        ins.setString(2, encoded)
+                        ins.setLong(3, key.signCount)
+                        ins.setBoolean(4, key.isDevelopmentEnvironment)
+                        ins.executeUpdate()
+                    }
+                } catch (insertError: SQLException) {
+                    val retried = conn.prepareStatement(
+                        "UPDATE $tableName SET public_key_spki_b64 = ?, sign_count = ?, is_dev = ? WHERE key_id = ?",
+                    ).use { upd ->
+                        upd.setString(1, encoded)
+                        upd.setLong(2, key.signCount)
+                        upd.setBoolean(3, key.isDevelopmentEnvironment)
+                        upd.setString(4, key.keyId)
+                        upd.executeUpdate()
+                    }
+                    if (retried == 0) {
+                        throw insertError
+                    }
                 }
             }
         }

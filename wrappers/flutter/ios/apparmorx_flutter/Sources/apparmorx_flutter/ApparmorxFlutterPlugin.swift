@@ -6,6 +6,7 @@ public final class ApparmorxFlutterPlugin: NSObject, FlutterPlugin, FlutterStrea
     private var client: AppArmorXSwiftClient?
     private var screenShield: AppArmorXScreenShield?
     private var postureTask: Task<Void, Never>?
+    private var postureIntervalSeconds: TimeInterval = 5.0
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(name: "com.apparmorx.flutter/bridge", binaryMessenger: registrar.messenger())
@@ -18,7 +19,7 @@ public final class ApparmorxFlutterPlugin: NSObject, FlutterPlugin, FlutterStrea
     public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
         postureTask?.cancel()
         guard let client else { return nil }
-        let stream = client.postureStream(intervalSeconds: 5.0)
+        let stream = client.postureStream(intervalSeconds: postureIntervalSeconds)
         postureTask = Task {
             for await summary in stream {
                 let payload = self.summaryToDict(summary)
@@ -45,14 +46,24 @@ public final class ApparmorxFlutterPlugin: NSObject, FlutterPlugin, FlutterStrea
             let teamId = args["expectedTeamId"] as? String
             let remoteUrl = args["remoteManifestUrl"] as? String ?? ""
             let identityAlias = args["clientIdentityAlias"] as? String
+            let antiPtrace = args["antiPtraceHardening"] as? Bool ?? false
+            let killHooking = args["killOnConfirmedHooking"] as? Bool ?? false
             let enableShield = args["enableScreenShield"] as? Bool ?? false
+            let telemetryEndpoint = args["telemetryEndpoint"] as? String ?? ""
+            let telemetryHmacKey = args["telemetryHmacKey"] as? String ?? ""
+            let intervalMs = (args["postureIntervalMs"] as? NSNumber)?.doubleValue ?? 5000.0
+            self.postureIntervalSeconds = max(0.25, intervalMs / 1000.0)
 
             let configured = AppArmorXSwiftClient.configure(
                 ed25519PublicKey: pubKey,
                 expectedBundleId: bundleId ?? Bundle.main.bundleIdentifier,
                 expectedTeamId: teamId,
                 remoteManifestUrl: remoteUrl,
-                clientIdentityLabel: identityAlias
+                clientIdentityLabel: identityAlias,
+                antiPtraceHardening: antiPtrace,
+                killOnConfirmedHooking: killHooking,
+                telemetryEndpoint: telemetryEndpoint,
+                telemetryHmacKey: telemetryHmacKey
             )
             self.client = configured
             if enableShield {
@@ -61,6 +72,34 @@ public final class ApparmorxFlutterPlugin: NSObject, FlutterPlugin, FlutterStrea
                     shield.start()
                     self.screenShield = shield
                 }
+            } else {
+                Task { @MainActor in
+                    self.screenShield?.stop()
+                }
+            }
+            result(nil)
+
+        case "setScreenShieldEnabled":
+            let enabled = call.arguments as? Bool ?? false
+            Task { @MainActor in
+                if enabled {
+                    let shield = self.screenShield ?? AppArmorXScreenShield()
+                    shield.start()
+                    self.screenShield = shield
+                } else {
+                    self.screenShield?.stop()
+                }
+            }
+            result(nil)
+
+        case "dispose":
+            postureTask?.cancel()
+            postureTask = nil
+            client?.close()
+            client = nil
+            Task { @MainActor in
+                self.screenShield?.stop()
+                self.screenShield = nil
             }
             result(nil)
 
